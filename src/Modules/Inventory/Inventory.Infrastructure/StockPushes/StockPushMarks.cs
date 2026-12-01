@@ -25,7 +25,7 @@ internal static class StockPushMarks
         IInventoryDbContext dbContext, StockLevelId stockLevelId, DefaultIdType storeId, DefaultIdType productId, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return dbContext.Database.ExecuteSqlAsync(
             $"""
              INSERT INTO "Inventory"."StockPushDirtyItems"
                  ("StockLevelId", "StoreId", "ProductId", "MarkVersion", "MarkedOn", "CreatedOn")
@@ -127,7 +127,7 @@ internal static class StockPushMarks
     {
         var key = Truncated(errorKey);
 
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return dbContext.Database.ExecuteSqlAsync(
             $"""
              UPDATE "Inventory"."StockPushDirtyItems"
              SET "PushAttempts" = "PushAttempts" + 1, "LastErrorKey" = {key}, "LastModifiedOn" = {now}
@@ -148,7 +148,7 @@ internal static class StockPushMarks
     {
         var key = Truncated(errorKey);
 
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return dbContext.Database.ExecuteSqlAsync(
             $"""
              UPDATE "Inventory"."StockPushDirtyItems"
              SET "PushAttempts" = "PushAttempts" + 1, "LastErrorKey" = {key}, "LastModifiedOn" = {now}
@@ -171,7 +171,7 @@ internal static class StockPushMarks
         var ids = pushed.Select(p => p.StockLevelId.Value).ToArray();
         var versions = pushed.Select(p => p.MarkVersion).ToArray();
 
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return dbContext.Database.ExecuteSqlAsync(
             $"""
              DELETE FROM "Inventory"."StockPushDirtyItems" AS d
              USING unnest({ids}, {versions}) AS p("StockLevelId", "MarkVersion")

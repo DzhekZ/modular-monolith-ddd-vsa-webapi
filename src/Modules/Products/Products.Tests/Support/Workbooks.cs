@@ -34,7 +34,7 @@ internal static class Workbooks
     /// what a text file brings in: there the apostrophe is a character like any other. A rich text run is stored as it is.</summary>
     private static void SetText(IXLCell cell, string text)
     {
-        if (text.StartsWith('\''))
+        if (text.StartsWith('\'', StringComparison.OrdinalIgnoreCase))
         {
             cell.CreateRichText().AddText(text);
             return;

@@ -45,7 +45,7 @@ public readonly record struct KeycloakPermission(string Resource, string Scope)
 
         var separatorIndex = policyName.IndexOf(Separator, StringComparison.Ordinal);
         if (separatorIndex <= 0 || separatorIndex == policyName.Length - 1 ||
-            policyName.IndexOf(Separator, separatorIndex + 1) >= 0)
+            policyName.IndexOf(Separator, separatorIndex + 1, StringComparison.OrdinalIgnoreCase) >= 0)
         {
             return false;
         }

@@ -135,7 +135,7 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
         await using (var scope = Root.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"""UPDATE "Inventory"."StockPushDirtyItems" SET "PushAttempts" = 5 WHERE "StoreId" = {store.StoreId}""");
         }
 

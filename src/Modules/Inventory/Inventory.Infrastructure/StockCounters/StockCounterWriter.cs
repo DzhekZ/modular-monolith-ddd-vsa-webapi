@@ -29,7 +29,7 @@ internal static class StockCounterWriter
         IInventoryDbContext dbContext, DefaultIdType storeId, int quantity, DateOnly day, DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        return dbContext.Database.ExecuteSqlInterpolatedAsync(
+        return dbContext.Database.ExecuteSqlAsync(
             $"""
              INSERT INTO "Inventory"."StoreDailyStockTotals" ("StoreId", "Day", "CommittedReservations", "CommittedUnits", "CreatedOn")
              VALUES ({storeId}, {day}, 1, {quantity}, {now})

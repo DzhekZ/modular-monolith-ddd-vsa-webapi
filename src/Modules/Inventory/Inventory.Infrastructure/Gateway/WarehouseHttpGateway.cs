@@ -71,7 +71,7 @@ internal abstract class WarehouseHttpGateway(
     protected Uri Resolve(string relativePath)
     {
 #pragma warning disable S1075 // A URI segment separator, not a file system path.
-        var root = baseUrl.AbsoluteUri.EndsWith('/') ? baseUrl : new Uri(baseUrl.AbsoluteUri + '/');
+        var root = baseUrl.AbsoluteUri.EndsWith('/', StringComparison.OrdinalIgnoreCase) ? baseUrl : new Uri(baseUrl.AbsoluteUri + '/');
 #pragma warning restore S1075
         return new Uri(root, relativePath);
     }

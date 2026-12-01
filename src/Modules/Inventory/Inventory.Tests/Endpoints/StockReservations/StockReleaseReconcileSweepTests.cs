@@ -48,7 +48,7 @@ public class StockReleaseReconcileSweepTests(IntegrationTestWebAppFactory factor
 
         if (markerWithoutTime)
         {
-            await db.Database.ExecuteSqlInterpolatedAsync(
+            await db.Database.ExecuteSqlAsync(
                 $"""UPDATE "Inventory"."StockReservations" SET "LastReleaseAttemptOn" = NULL WHERE "Id" = {reservation.Id.Value}""");
         }
 

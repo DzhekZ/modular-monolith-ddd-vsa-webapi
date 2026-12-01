@@ -67,14 +67,14 @@ public sealed class SaveProbeDbContext(
 ) : BaseDbContext(options, timeProvider, currentUser, logger, eventDispatcher, integrationEventOutbox)
 {
     public const string Schema = "CommonSaveTests";
-    private static readonly SemaphoreSlim CreateLock = new(1, 1);
+    private static readonly SemaphoreSlim _createLock = new(1, 1);
     private static bool _created;
 
     public DbSet<SaveProbe> Probes => Set<SaveProbe>();
 
     public static async Task EnsureTablesAsync(SaveProbeDbContext context)
     {
-        await CreateLock.WaitAsync();
+        await _createLock.WaitAsync();
         try
         {
             if (_created)
@@ -92,7 +92,7 @@ public sealed class SaveProbeDbContext(
         }
         finally
         {
-            CreateLock.Release();
+            _createLock.Release();
         }
     }
 
@@ -117,7 +117,7 @@ public sealed class WriteNoteOnSaveProbeCreated(IServiceProvider services) : Dom
 
     public override async Task HandleAsync(SaveProbeCreatedDomainEvent @event, CancellationToken cancellationToken)
     {
-        await services.GetRequiredService<SaveProbeDbContext>().Database.ExecuteSqlInterpolatedAsync(
+        await services.GetRequiredService<SaveProbeDbContext>().Database.ExecuteSqlAsync(
             $"INSERT INTO \"CommonSaveTests\".\"HandlerNotes\" (\"Note\") VALUES ({@event.Code})", cancellationToken);
 
         if (@event.Code.StartsWith(ThrowPrefix, StringComparison.Ordinal))
