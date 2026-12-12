@@ -76,7 +76,7 @@ internal static class Setup
 
         foreach (var segment in path.Split('/', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (segment.StartsWith('{') && segment.EndsWith('}'))
+            if (segment.StartsWith('{', StringComparison.Ordinal) && segment.EndsWith('}', StringComparison.Ordinal))
             {
                 operationId.Append("By").Append(ToPascalCase(segment[1..^1].Split(':', 2)[0]));
             }
