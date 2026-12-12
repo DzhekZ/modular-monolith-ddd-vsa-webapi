@@ -15,6 +15,19 @@
         "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "http://localhost:18891",
         "ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS": "true"
       }
+    },
+    "https": {
+      "commandName": "Project",
+      "dotnetRunMessages": true,
+      "launchBrowser": true,
+      "applicationUrl": "https://localhost:18888",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development",
+        "DOTNET_ENVIRONMENT": "Development",
+        "ASPIRE_DASHBOARD_OTLP_ENDPOINT_URL": "https://localhost:18889",
+        "ASPIRE_DASHBOARD_OTLP_HTTP_ENDPOINT_URL": "https://localhost:18890",
+        "ASPIRE_RESOURCE_SERVICE_ENDPOINT_URL": "https://localhost:18891"
+      }
     }
   }
 }
