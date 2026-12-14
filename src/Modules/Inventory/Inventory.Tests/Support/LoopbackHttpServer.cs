@@ -77,7 +77,11 @@ internal sealed class LoopbackHttpServer : IDisposable
         }
     }
 
-    /// <summary>Reads the head and, when the request has one, the body, so the client is never reset mid-write.</summary>
+    /// <summary>
+    ///     Reads the head and, when the request has one, the whole body, so the client is never reset mid-write. A body sent
+    ///     without a length (<c>JsonContent</c> is chunked) is read up to its last chunk: closing the socket with that chunk
+    ///     still unread makes the operating system reset the connection, and the client then never sees the canned answer.
+    /// </summary>
     private static async Task ReadRequestAsync(Stream stream, CancellationToken cancellationToken)
     {
         var received = new StringBuilder();
@@ -96,6 +100,13 @@ internal sealed class LoopbackHttpServer : IDisposable
         }
 
         var head = received.ToString(0, headEnd);
+        if (head.Split("\r\n").Any(line => line.StartsWith("Transfer-Encoding:", StringComparison.OrdinalIgnoreCase)
+                                           && line.Contains("chunked", StringComparison.OrdinalIgnoreCase)))
+        {
+            await ReadChunkedBodyAsync(stream, received.ToString(headEnd + 4, received.Length - (headEnd + 4)), cancellationToken);
+            return;
+        }
+
         var lengthLine = head.Split("\r\n").FirstOrDefault(
             line => line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
         if (lengthLine is null || !int.TryParse(lengthLine["Content-Length:".Length..].Trim(), out var length))
@@ -114,5 +125,30 @@ internal sealed class LoopbackHttpServer : IDisposable
 
             missing -= read;
         }
+    }
+
+    /// <summary>
+    ///     Reads chunked framing until the zero-size last chunk and the blank line after it. The stub's callers send no
+    ///     trailers, so the body is complete once what was read ends in <c>0\r\n\r\n</c> at the start of a line.
+    /// </summary>
+    private static async Task ReadChunkedBodyAsync(Stream stream, string alreadyReceived, CancellationToken cancellationToken)
+    {
+        var body = new StringBuilder(alreadyReceived);
+        var buffer = new byte[1024];
+        while (!EndsWithLastChunk(body.ToString()))
+        {
+            var read = await stream.ReadAsync(buffer, cancellationToken);
+            if (read == 0)
+            {
+                return;
+            }
+
+            body.Append(Encoding.ASCII.GetString(buffer, 0, read));
+        }
+    }
+
+    private static bool EndsWithLastChunk(string body)
+    {
+        return body.StartsWith("0\r\n\r\n", StringComparison.Ordinal) || body.EndsWith("\r\n0\r\n\r\n", StringComparison.Ordinal);
     }
 }

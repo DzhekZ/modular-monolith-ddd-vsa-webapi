@@ -102,9 +102,14 @@ public class ObjectStorageOptionsValidator : CustomValidator<ObjectStorageOption
             .Must(x => Uri.TryCreate(x, UriKind.Absolute, out _))
             .WithMessage("ServiceUrl must be a valid absolute URL.");
 
+        // The AWS SDK refuses a region that is not a valid hostname label (letters, digits and inner hyphens) when
+        // it builds the client, which happens lazily on the first resolution of a store. Checked here so a bad value
+        // stops the host at startup instead of failing every job and request that touches object storage.
         RuleFor(o => o.Region)
             .NotEmpty()
-            .WithMessage("Region must not be empty.");
+            .WithMessage("Region must not be empty.")
+            .Matches("^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+            .WithMessage("Region must be a valid hostname label (letters, digits and inner hyphens), e.g. us-east-1.");
 
         RuleFor(o => o.AccessKey)
             .NotEmpty()

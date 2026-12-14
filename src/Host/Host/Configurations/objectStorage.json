@@ -1,7 +1,7 @@
 {
   "ObjectStorageOptions": {
     "ServiceUrl": "https://CHANGE_ME-object-storage-endpoint",
-    "Region": "CHANGE_ME-region",
+    "Region": "us-east-1",
     "AccessKey": "CHANGE_ME_OBJECT_STORAGE_ACCESS_KEY",
     "SecretKey": "CHANGE_ME_OBJECT_STORAGE_SECRET_KEY",
     "ForcePathStyle": true,
