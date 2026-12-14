@@ -14,6 +14,14 @@
 
 var builder = DistributedApplication.CreateBuilder(args);
 
+// Per-app prefix from the AppHost assembly name; namespaces Docker volumes + resource names so multiple apps don't clash.
+#pragma warning disable CA1308 // resource + volume names are conventionally lowercase
+var appPrefix = builder.Environment.ApplicationName
+    .Replace(".AppHost", string.Empty, StringComparison.OrdinalIgnoreCase)
+    .Replace('.', '-')
+    .ToLowerInvariant();
+#pragma warning restore CA1308
+
 var repositoryRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..", "..", ".."));
 
 // ── Backing services ─────────────────────────────────────────────────────────────────────────────────────────────
@@ -21,13 +29,21 @@ var repositoryRoot = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, "..
 var postgresUser = builder.AddParameter("postgres-user");
 var postgresPassword = builder.AddParameter("postgres-password", secret: true);
 var postgres = builder.AddPostgres("postgres", postgresUser, postgresPassword, port: 5432)
-    .WithDataVolume();
+    .WithImage("postgres:latest")
+    .WithEnvironment("PGDATA", "/var/lib/postgresql/postgres-data")
+    .WithDataVolume($"{appPrefix}-postgres-data")
+    //.WithLifetime(ContainerLifetime.Persistent)
+    .WithPgAdmin(pa => pa
+        .WithHostPort(5050)
+        .WithLifetime(ContainerLifetime.Persistent)
+        .WithImage("dpage/pgadmin4:latest"));
 var database = postgres.AddDatabase("database", databaseName: "modular-monolith-db");
 
 var rabbitMqUser = builder.AddParameter("rabbitmq-user");
 var rabbitMqPassword = builder.AddParameter("rabbitmq-password", secret: true);
 var rabbitMq = builder.AddRabbitMQ("rabbitmq", rabbitMqUser, rabbitMqPassword, port: 5672)
     .WithManagementPlugin(port: 15672)
+    .WithImage("rabbitmq:latest")
     .WithDataVolume();
 
 var keycloakAdmin = builder.AddParameter("keycloak-admin");
@@ -134,6 +150,16 @@ if (bool.TryParse(builder.Configuration["AppHost:UseRedis"], out var useRedis) &
         .WithoutHttpsCertificate();
     var redisHost = redis.GetEndpoint("tcp").Property(EndpointProperty.Host);
     var redisPort = redis.GetEndpoint("tcp").Property(EndpointProperty.Port);
+
+    // RedisInsight cache browser (dev-only) sidecar; RI_REDIS_* pre-registers the Valkey connection via the container-network alias "redis".
+    builder.AddContainer("redis-insight", "redis/redisinsight", "latest")
+        .WithHttpEndpoint(port: 5540, targetPort: 5540, name: "http")
+        .WithEnvironment("RI_REDIS_HOST0", redisHost)
+        .WithEnvironment("RI_REDIS_PORT0", redisPort)
+        .WithEnvironment("RI_REDIS_ALIAS0", $"{appPrefix}-cache")
+        .WithEnvironment("RI_ACCEPT_TERMS_AND_CONDITIONS", "true")
+        .WithLifetime(ContainerLifetime.Persistent)
+        .WaitFor(redis);
 
     api
         .WithEnvironment("CachingOptions__UseRedis", "true")
