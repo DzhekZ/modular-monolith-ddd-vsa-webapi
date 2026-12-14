@@ -1,9 +1,31 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
-  "enabledManagers": ["nuget", "github-actions", "dockerfile"],
+  "enabledManagers": ["nuget", "github-actions", "dockerfile", "docker-compose", "custom.regex"],
   "timezone": "Europe/Istanbul",
   "schedule": ["every weekend"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Container images in test code: Testcontainers builders and image constants (Common.Tests/ContainerImages.cs, SharedKeycloak.cs).",
+      "managerFilePatterns": ["/(^|/)[^/]+\\.Tests/.+\\.cs$/"],
+      "matchStrings": [
+        "(?:Builder\\(|const string \\w+ = )\"(?<depName>[a-z0-9][a-z0-9._/-]*):(?<currentValue>[A-Za-z0-9._-]+)\""
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The Keycloak image tag of the Aspire AppHost: the appsettings value and the fallback in AppHost.cs.",
+      "managerFilePatterns": ["/(^|/)src/Host/AppHost/(appsettings\\.json|AppHost\\.cs)$/"],
+      "matchStrings": [
+        "\"KeycloakImageTag\":\\s*\"(?<currentValue>[A-Za-z0-9._-]+)\"",
+        "KeycloakImageTag\"\\]\\s*\\?\\?\\s*\"(?<currentValue>[A-Za-z0-9._-]+)\""
+      ],
+      "depNameTemplate": "quay.io/keycloak/keycloak",
+      "datasourceTemplate": "docker"
+    }
+  ],
   "packageRules": [
     {
       "groupName": "Microsoft packages",
@@ -46,8 +68,14 @@
     },
     {
       "groupName": "Docker images",
-      "matchManagers": ["dockerfile"],
+      "matchManagers": ["dockerfile", "docker-compose", "custom.regex"],
       "automerge": false
+    },
+    {
+      "groupName": "Keycloak image",
+      "matchPackageNames": ["quay.io/keycloak/keycloak"],
+      "automerge": false,
+      "description": "One PR moves docker-compose.yml, the AppHost tag and the test images together. 26.8 answered 401 to the backend-api service account on the Admin REST API (docs/getting-started.md): merge only when the IAM tests pass."
     },
     {
       "matchManagers": ["dockerfile"],
@@ -67,7 +95,7 @@
         "Serilog.AspNetCore",
         "Serilog.Extensions.Logging"
       ],
-      "allowedVersions": "<11.0.0",
+      "allowedVersions": "<12.0.0",
       "description": "The SDK and the packages whose major follows the .NET major stay on the TargetFramework major (Directory.Build.props). Raise this limit only together with TargetFramework."
     },
     {
