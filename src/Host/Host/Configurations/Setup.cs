@@ -2,7 +2,7 @@ namespace Host.Configurations;
 
 internal static class Setup
 {
-    public static WebApplicationBuilder AddConfigurations(this WebApplicationBuilder builder)
+    public static WebApplicationBuilder AddConfigurations(this WebApplicationBuilder builder, string[] args)
     {
         const string configurationsDirectory = "Configurations";
         var configuration = builder.Configuration;
@@ -36,6 +36,7 @@ internal static class Setup
         AddJsonFile(configuration, $"{configurationsDirectory}/sms");
         AddJsonFile(configuration, $"{configurationsDirectory}/email");
         AddJsonFile(configuration, $"{configurationsDirectory}/identityScheme");
+        AddJsonFile(configuration, $"{configurationsDirectory}/registration");
         AddJsonFile(configuration, $"{configurationsDirectory}/push");
         AddJsonFile(configuration, $"{configurationsDirectory}/resiliency");
         AddJsonFile(configuration, $"{configurationsDirectory}/inventory");
@@ -46,6 +47,10 @@ internal static class Setup
         AddJsonFile(configuration, $"{configurationsDirectory}/products");
 
         configuration.AddEnvironmentVariables();
+
+        // The files above are added after the builder's own sources, so the command line is added again to keep it
+        // the strongest one. A test host's UseSetting arrives this way.
+        configuration.AddCommandLine(args);
 
         return builder;
     }

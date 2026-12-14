@@ -27,9 +27,10 @@ The real, environment-specific values are materialized at **deploy time** by dev
 configuration.AddJsonFile($"{filePath}.json", optional: false, reloadOnChange: true);
 // per-environment overrides are intentionally disabled: see Setup.cs
 configuration.AddEnvironmentVariables();   // env vars win over JSON
+configuration.AddCommandLine(args);        // command line wins over both
 ```
 
-Precedence (low → high): JSON files → environment variables. So any value can be overridden
+Precedence (low → high): JSON files → environment variables → command line. So any value can be overridden
 at runtime with `Section__Key=...` env vars (double underscore = nested key), for example
 `RabbitMqOptions__Host=mq.internal` or `ModulesOptions__EnabledModules__0=Products`.
 
@@ -69,6 +70,7 @@ Each file's top-level key is the options class it binds to (the class lives in
 | `secretProtection.json` | `SecretProtectionOptions` | AES-256 current key of `SecretProtector` (base64, 32 bytes) and `PreviousEncryptionKeys`, the keys that only decrypt during a rotation (`[]` when none is in progress) |
 | `keycloak.json` | `KeycloakOptions` | Keycloak address, realm, client ids and secrets, decision cache, timeouts, user display lookup and cache, the in-memory lifetime of the realm role graph and of the effective member list of a role (`RoleGraphCacheSeconds`), and the API key prefix, token cache and refused-key limit |
 | `identityScheme.json` | `IdentitySchemeOptions` | `PhoneNumber` or `Email` self-service scheme |
+| `registration.json` | `RegistrationOptions` | Minimum age for self-service registration (0 sets no limit) |
 | `devices.json` | `DevicesOptions` | Allowed client ids, device reconciliation schedule |
 | `alertRecipients.json` | `AlertRecipientsOptions` | Role whose members get critical alert emails, recipient list reconcile schedule, alert email templates |
 | `otp.json` | `OtpOptions` | One-time code length, expiry, resend interval, quotas, development `DummyCode` |
@@ -87,7 +89,7 @@ Each file's top-level key is the options class it binds to (the class lives in
 | `reverseProxy.json` | `ReverseProxyOptions` | Forwarded headers and trusted proxy networks |
 | `cors.json` | `CorsOptions` | Allowed origins, methods and headers |
 | `healthCheck.json` | `HealthCheckOptions` | Health checks on/off and probe timeouts |
-| `requestLogging.json` | `RequestLoggingOptions` | Request and response body logging, exclusions, redaction (the store application, the token and OTP routes and the warehouse connection routes, whose bodies carry credentials and secrets) |
+| `requestLogging.json` | `RequestLoggingOptions` | Request and response body logging and excluded paths. What is redacted is declared on each endpoint (`LogRedaction`) |
 | `observability.json` | `ObservabilityOptions` | Log levels and sinks, tracing and metrics, OTLP endpoint |
 | `openApi.json` | `OpenApiOptions` | Swagger switch and API metadata |
 | `localization.json` | `ResxLocalizationOptions` | Default and supported cultures |
@@ -170,8 +172,7 @@ fails validation at startup. Values are the committed ones.
 | `products.json` | `ProductsOptions` | `StoresPageMaxSize` | `500` |
 | `secretProtection.json` | `SecretProtectionOptions` | `PreviousEncryptionKeys` | `[]` |
 
-`requestLogging.json` also lists `/v1/warehouse-connections` among the sensitive request body paths (`POST` and `PUT`)
-and the sensitive response body paths (`POST`), as is `/v1/api-keys` (`POST`). `rateLimiting.json` carries the `WarehouseWebhook` and
+`rateLimiting.json` carries the `WarehouseWebhook` and
 `StoreApplication` policies, `resiliency.json` the `WarehouseJsonApi` and `WarehouseFormApi` keyed profiles,
 `auditLog.json` a longer `PerSchemaRetentionDays` for `Inventory`, and `products.json` and `bulkImport.json` the
 import, export, image and attribute limits.

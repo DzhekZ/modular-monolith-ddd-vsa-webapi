@@ -51,15 +51,12 @@ public class IntegrationTestWebAppFactory : IntegrationTestFactory
     {
         base.ConfigureWebHost(builder);
 
-        // Both channels: UseSetting for registration-time reads, in-memory config for runtime IOptions
-        // (the JSON config files are added after host settings and would otherwise win).
         builder.UseSetting("KeycloakOptions:BaseUrl", KeycloakBaseAddress);
 
         builder.ConfigureAppConfiguration((_, config) =>
         {
             config.AddInMemoryCollection(new Dictionary<string, string?>
             {
-                { "KeycloakOptions:BaseUrl", KeycloakBaseAddress },
                 { "FeatureManagement:IAM.Captcha", "true" },
                 // Every test client shares one address: the tests that send refused keys must not throttle the others.
                 { "KeycloakOptions:ApiKeyFailedAttemptsPerMinute", "1000" },
@@ -67,6 +64,7 @@ public class IntegrationTestWebAppFactory : IntegrationTestFactory
                 // email-OTP routes), independent of which scheme a given fork actually deploys. The Email
                 // scheme's exclusive routes are covered by EmailSchemeWebAppFactory, which boots serially.
                 { "IdentitySchemeOptions:Scheme", "PhoneNumber" },
+                { "RegistrationOptions:MinimumAgeYears", "18" },
                 // Production values (1/15s, 5/60s) are far too tight for a test class hitting the same
                 // in-process, per-IP bucket several times back to back; every test client shares one IP
                 // here, unlike real traffic. Relaxed to the same headroom the other dedicated-policy
@@ -132,6 +130,11 @@ internal sealed class FaultInjectingKeycloakAdminClient(IKeycloakAdminClient inn
         return UserIdsPendingRoleAssignmentFailure.TryRemove(userId, out _)
             ? Task.FromResult<Result>(IdentityErrors.IdentityProviderUnavailable)
             : inner.AssignRealmRoleAsync(userId, roleName, cancellationToken);
+    }
+
+    public Task<Result> RemoveRealmRoleAsync(ApplicationUserId userId, string roleName, CancellationToken cancellationToken)
+    {
+        return inner.RemoveRealmRoleAsync(userId, roleName, cancellationToken);
     }
 
     public Task<Result> UpdateUserAsync(ApplicationUserId userId, UpdateKeycloakUser update, CancellationToken cancellationToken)
