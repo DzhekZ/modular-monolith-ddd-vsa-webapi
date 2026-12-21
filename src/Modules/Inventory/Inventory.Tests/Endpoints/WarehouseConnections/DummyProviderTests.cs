@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Tests.Support;
@@ -24,10 +25,14 @@ public class DummyProviderTests(IntegrationTestWebAppFactory factory) : BaseInte
     public async Task Create_DummyProviderWithoutAddressOrCredential_StoresAPlaceholderConnection()
     {
         var client = StockLevelTestData.AuthedClient(Factory);
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
 
-        var response = await client.PostAsJsonAsync(
-            new Uri("/v1/warehouse-connections", UriKind.Relative), new { storeId, provider = "Dummy" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(
+                new Uri("/v1/warehouse-connections", UriKind.Relative), new { storeId, provider = "Dummy" });
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var created = (await response.Content.ReadFromJsonAsync<Response>(JsonSerializerOptions))!;
@@ -41,14 +46,18 @@ public class DummyProviderTests(IntegrationTestWebAppFactory factory) : BaseInte
     [Fact]
     public async Task Release_StoreWithADummyConnection_ReleasesWithoutAnyNetworkCall()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await WarehouseConnectionTestData.SeedAsync(
             Factory.Services, storeId, WarehouseProvider.Dummy, baseUrl: new Uri(DomainConstants.DummyBaseUrl));
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId);
 
-        var response = await StockLevelTestData.AuthedClient(Factory)
-            .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory)
+                .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);

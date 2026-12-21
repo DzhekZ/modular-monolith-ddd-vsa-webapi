@@ -1,10 +1,12 @@
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockLevels;
 using Inventory.Infrastructure.Migrations;
 using Inventory.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 using Xunit;
 
 namespace Inventory.Tests.StockLevels;
@@ -32,6 +34,43 @@ public class StockMovementLedgerTests(IntegrationTestWebAppFactory factory) : Ba
         var movement = Assert.Single(await StockLevelTestData.LedgerOfAsync(Factory.Services, id));
         Assert.Equal(15, movement.QuantityOnHandAfter);
         Assert.NotEqual(default, movement.CreatedOn);
+    }
+
+    // The aggregate's collection is not a view of the ledger: an append must never load the history first.
+    [Fact]
+    public async Task Load_StockLevelWithAPersistedMovement_HoldsOnlyTheRowsOfTheCurrentUnitOfWork()
+    {
+        var id = await SeedStockLevelWithOneMovementAsync();
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
+
+        var tracked = await db.StockLevels.SingleAsync(s => s.Id == id);
+
+        Assert.Empty(tracked.Movements);
+        tracked.Receive(1, "Delivery");
+        Assert.Single(tracked.Movements);
+    }
+
+    // Two stock levels, so neither the row lock nor the concurrency check of one stock level is in the way.
+    [Fact]
+    public async Task SaveChanges_SecondDeductionOfOneReservation_IsRefusedByTheUniqueIndex()
+    {
+        var reservationId = TestIds.Next();
+        var first = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
+        var second = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
+        async Task DeductAsync(StockLevelId id)
+        {
+            await using var scope = Factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
+            var tracked = await db.StockLevels.SingleAsync(s => s.Id == id);
+            Assert.False(tracked.DeductForReservation(reservationId, 1, alreadyDeducted: false).IsFailure);
+            await db.SaveChangesAsync();
+        }
+
+        await DeductAsync(first.Id);
+        var exception = await Assert.ThrowsAnyAsync<DbUpdateException>(() => DeductAsync(second.Id));
+
+        Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(exception.InnerException).SqlState);
     }
 
     // Movement ids are version 7 and random inside a millisecond and the rows of one save share a timestamp, so only the
@@ -109,7 +148,7 @@ public class StockMovementLedgerTests(IntegrationTestWebAppFactory factory) : Ba
         var first = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
         var second = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
         var empty = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
-        var t0 = DateTimeOffset.UtcNow.AddHours(-1);
+        var t0 = HostNow.AddHours(-1);
         var olderOfFirst = await InsertLegacyRowAsync(first.Id, t0, placeholder: -1);
         var newerOfFirst = await InsertLegacyRowAsync(first.Id, t0.AddMinutes(5), placeholder: -2);
         var onlyOfSecond = await InsertLegacyRowAsync(second.Id, t0.AddMinutes(1), placeholder: -3);
@@ -130,7 +169,7 @@ public class StockMovementLedgerTests(IntegrationTestWebAppFactory factory) : Ba
 
     private async Task<StockMovementId> InsertLegacyRowAsync(StockLevelId stockLevelId, DateTimeOffset createdOn, long placeholder)
     {
-        var id = StockMovementId.New();
+        var id = new StockMovementId(TestIds.Next());
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
         await db.Database.ExecuteSqlAsync($"""

@@ -4,6 +4,7 @@ using System.Text;
 using Common.Application.Options;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.WarehouseConnections;
@@ -31,7 +32,7 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
     private async Task<Scenario> SeedAsync(bool deactivated = false, bool committed = false)
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         var (connection, secret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId, deactivated: deactivated);
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, committed);
@@ -49,7 +50,7 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
     private async Task<int> CountCommittedEventsAsync(StockReservation reservation)
     {
-        var queued = await StockLevelTestData.QueuedEventsAsync<StockReservationCommittedIntegrationEvent>(Factory.Services);
+        var queued = await OutboxQueue.QueuedEventsAsync<StockReservationCommittedIntegrationEvent>(Factory.Services);
         return queued.Count(e => e.ReservationId == reservation.Id.Value);
     }
 
@@ -58,8 +59,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync();
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -74,13 +79,34 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync();
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1",
-            signatureOverride: "00");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1",
+                signatureOverride: "00");
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
         Assert.Equal(ReservationStatus.Active, reloaded.Status);
+        Assert.Equal(0, await CountDeliveriesAsync(scenario.Connection.Id));
+    }
+
+    // A body that does not parse answers 401 like any other while its signature is wrong: nothing reads it first.
+    [Fact]
+    public async Task Webhook_InvalidSignatureOnAMalformedBody_ReturnsUnauthorizedBeforeTheBodyIsParsed()
+    {
+        var scenario = await SeedAsync();
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostRawAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, "{not valid json", signatureOverride: "00");
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Equal(0, await CountDeliveriesAsync(scenario.Connection.Id));
     }
 
@@ -91,7 +117,11 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
         var rawBody = WarehouseWebhookSender.BodyOf(scenario.Reservation.Id, "delivery-1", "x");
 
         using var content = new StringContent(rawBody, Encoding.UTF8, "application/json");
-        var response = await Anonymous(Factory).PostAsync(WarehouseWebhookSender.RouteOf(scenario.Connection.Id), content);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Anonymous(Factory).PostAsync(WarehouseWebhookSender.RouteOf(scenario.Connection.Id), content);
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -102,8 +132,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
         var scenario = await SeedAsync();
         var (_, otherSecret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services);
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, otherSecret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, otherSecret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -130,8 +164,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync();
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), WarehouseConnectionId.New(), scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), new WarehouseConnectionId(TestIds.Next()), scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -141,8 +179,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync(deactivated: true);
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -154,11 +196,15 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     public async Task Webhook_ReservationOfAnotherStore_ReturnsNotFoundAndChangesNothing()
     {
         var scenario = await SeedAsync();
-        var otherStoreProduct = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, DefaultIdType.CreateVersion7());
+        var otherStoreProduct = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, TestIds.Next());
         var foreign = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, otherStoreProduct);
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, foreign.Id, "delivery-1", "provider-ref-1");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, foreign.Id, "delivery-1", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, foreign.Id);
@@ -171,9 +217,13 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync();
 
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1",
-            new string('r', ReservationConstants.ProviderReferenceMaxLength + 1));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1",
+                new string('r', ReservationConstants.ProviderReferenceMaxLength + 1));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -187,8 +237,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
         var maxBodyBytes = Factory.Services.GetRequiredService<IOptions<InventoryOptions>>().Value.WebhookMaxBodyBytes;
 
         // Correctly signed, so only the size can reject it.
-        var response = await WarehouseWebhookSender.PostAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", new string('x', maxBodyBytes));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", new string('x', maxBodyBytes));
+        }
 
         Assert.Equal(HttpStatusCode.RequestEntityTooLarge, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -200,8 +254,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
     {
         var scenario = await SeedAsync();
 
-        var response = await WarehouseWebhookSender.PostRawAsync(
-            Anonymous(Factory), scenario.Connection.Id, scenario.Secret, "{not valid json");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostRawAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, "{not valid json");
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -214,8 +272,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         var first = await WarehouseWebhookSender.PostAsync(
             client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-dup", "provider-ref-1");
-        var second = await WarehouseWebhookSender.PostAsync(
-            client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-dup", "provider-ref-1");
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await WarehouseWebhookSender.PostAsync(
+                client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-dup", "provider-ref-1");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, second.StatusCode);
@@ -234,8 +296,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
         await WarehouseWebhookSender.PostAsync(
             client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-B", "provider-ref-B");
 
-        var redelivered = await WarehouseWebhookSender.PostAsync(
-            client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-A", "provider-ref-A");
+        HttpResponseMessage redelivered;
+        using (Act())
+        {
+            redelivered = await WarehouseWebhookSender.PostAsync(
+                client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-A", "provider-ref-A");
+        }
 
         // Applying it again would be refused (the reservation is no longer active); a delivery seen before is acknowledged instead.
         Assert.Equal(HttpStatusCode.NoContent, redelivered.StatusCode);
@@ -251,8 +317,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         var first = await WarehouseWebhookSender.PostAsync(
             client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-dup");
-        var second = await WarehouseWebhookSender.PostAsync(
-            client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-2", "provider-ref-dup");
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await WarehouseWebhookSender.PostAsync(
+                client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-2", "provider-ref-dup");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, second.StatusCode);
@@ -270,8 +340,12 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         var first = await WarehouseWebhookSender.PostAsync(
             client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", "provider-ref-A");
-        var second = await WarehouseWebhookSender.PostAsync(
-            client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-2", "provider-ref-B");
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await WarehouseWebhookSender.PostAsync(
+                client, scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-2", "provider-ref-B");
+        }
 
         // The aggregate never surfaces a conflicting webhook as a client-facing error: it is flagged for manual
         // reconciliation instead, so the webhook always 204s and the conflict is only visible in the persisted status.
@@ -294,5 +368,100 @@ public class WebhookCallbackTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         Assert.NotNull(policy);
         Assert.Equal(RateLimitingConstants.WarehouseWebhook, policy.PolicyName);
+    }
+
+    // Status words the reservation cannot take in the state it is in.
+
+    private async Task<HttpResponseMessage> DeliverActedAsync(Scenario scenario, string status, string? providerReference = null)
+    {
+        using (Act())
+        {
+            return await WarehouseWebhookSender.PostAsync(
+                Anonymous(Factory), scenario.Connection.Id, scenario.Secret, scenario.Reservation.Id, "delivery-1", providerReference,
+                status: status);
+        }
+    }
+
+    private async Task AssertRefusedAndNothingRecordedAsync(HttpResponseMessage response, string errorKey, Scenario scenario, ReservationStatus status)
+    {
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(errorKey, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
+        Assert.Equal(status, reloaded.Status);
+        Assert.Equal(0, await CountDeliveriesAsync(scenario.Connection.Id));
+    }
+
+    private async Task<Scenario> SeedWithReservationAsync(DateTimeOffset? deadline = null)
+    {
+        var storeId = TestIds.Next();
+        var (connection, secret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId);
+        var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
+        var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, deadline: deadline);
+        return new Scenario(connection, secret, reservation);
+    }
+
+    [Fact]
+    public async Task Webhook_ReleasedStatusWhileAReleaseAttemptIsUnanswered_LeavesNoPendingAttempt()
+    {
+        var scenario = await SeedAsync();
+        await WarehouseConnectionTestData.BeginReleaseAttemptAsync(Factory.Services, scenario.Reservation.Id);
+
+        var response = await DeliverActedAsync(scenario, "released");
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
+        Assert.Equal(ReservationStatus.Released, reloaded.Status);
+        Assert.Null(reloaded.LastReleaseAttemptReference);
+        Assert.Null(reloaded.LastReleaseAttemptOn);
+    }
+
+    [Fact]
+    public async Task Webhook_ExpiredStatus_ExpiresTheReservation()
+    {
+        var scenario = await SeedAsync();
+
+        var response = await DeliverActedAsync(scenario, "expired");
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
+        Assert.Equal(ReservationStatus.Expired, reloaded.Status);
+        Assert.Equal(1, await CountDeliveriesAsync(scenario.Connection.Id));
+    }
+
+    [Fact]
+    public async Task Webhook_ReleasedStatusForACommittedReservation_IsRefusedAsCannotReleaseAndNothingIsRecorded()
+    {
+        var scenario = await SeedAsync(committed: true);
+
+        var response = await DeliverActedAsync(scenario, "released");
+
+        await AssertRefusedAndNothingRecordedAsync(response, "CannotRelease", scenario, ReservationStatus.Committed);
+    }
+
+    [Fact]
+    public async Task Webhook_ConfirmationAfterTheDeadline_IsRefusedAndTheReservationStaysActive()
+    {
+        var scenario = await SeedWithReservationAsync(HostNow.AddMinutes(-5));
+
+        var response = await DeliverActedAsync(scenario, "confirmed", "provider-ref-1");
+
+        await AssertRefusedAndNothingRecordedAsync(response, "DeadlinePassed", scenario, ReservationStatus.Active);
+    }
+
+    [Fact]
+    public async Task Webhook_ConfirmationOfAnExpiredReservation_IsRefusedAsNotReserved()
+    {
+        var scenario = await SeedAsync();
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
+            var reservation = await db.StockReservations.SingleAsync(r => r.Id == scenario.Reservation.Id);
+            Assert.False(reservation.Expire(HostNow).IsFailure);
+            await db.SaveChangesAsync();
+        }
+
+        var response = await DeliverActedAsync(scenario, "confirmed", "provider-ref-1");
+
+        await AssertRefusedAndNothingRecordedAsync(response, "NotReserved", scenario, ReservationStatus.Expired);
     }
 }

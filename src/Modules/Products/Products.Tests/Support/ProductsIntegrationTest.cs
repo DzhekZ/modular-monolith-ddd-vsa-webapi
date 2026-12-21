@@ -10,7 +10,9 @@ using Common.Tests;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Products.Application.Persistence;
+using Products.Infrastructure.Persistence;
 using Xunit;
+using Common.Tests.Scenarios;
 
 namespace Products.Tests.Support;
 
@@ -21,11 +23,25 @@ public abstract class ProductsIntegrationTest(IntegrationTestWebAppFactory facto
 {
     protected static ApplicationUserId DefaultUser { get; } = new(TestAuthHandler.DefaultUserId);
 
-    protected InMemoryObjectStore PublicStore => (InMemoryObjectStore)Scope.ServiceProvider.GetRequiredService<IPublicObjectStore>();
+    protected InMemoryObjectStore PublicStore => (InMemoryObjectStore)ScenarioActs.Unwrap(Scope.ServiceProvider.GetRequiredService<IPublicObjectStore>());
 
-    protected InMemoryObjectStore PrivateStore => (InMemoryObjectStore)Scope.ServiceProvider.GetRequiredService<IPrivateObjectStore>();
+    protected InMemoryObjectStore PrivateStore => (InMemoryObjectStore)ScenarioActs.Unwrap(Scope.ServiceProvider.GetRequiredService<IPrivateObjectStore>());
 
     protected IProductsDbContext Db => Scope.ServiceProvider.GetRequiredService<IProductsDbContext>();
+
+    protected ConcurrentWriter ConcurrentWriter => factory.ConcurrentWriter;
+
+    protected CommandLog CommandLog => factory.CommandLog;
+
+    /// <summary>What another process writes while an act runs is no part of its scenario. Raw SQL stays out of the record,
+    /// where <c>ExecuteUpdate</c> and <c>ExecuteDelete</c> through the host are part of it.</summary>
+    protected async Task WriteAsAnotherProcessAsync(FormattableString sql)
+    {
+        using var scope = Factory.Services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
+
+        Assert.Equal(1, await context.Database.ExecuteSqlAsync(sql));
+    }
 
     public override async ValueTask InitializeAsync()
     {
@@ -33,6 +49,7 @@ public abstract class ProductsIntegrationTest(IntegrationTestWebAppFactory facto
         PublicStore.Clear();
         PrivateStore.Clear();
         factory.ResetIamClients();
+        factory.ConcurrentWriter.Reset();
     }
 
     protected IInterModuleRequestClient<ProvisionUserRequest, ProvisionUserResponse> ProvisionUserClient => factory.ProvisionUserClient;

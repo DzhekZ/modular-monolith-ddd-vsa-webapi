@@ -1,0 +1,47 @@
+{
+  "entry": "PUT /v1/stores/{id}",
+  "handler": "Products.Endpoints.Stores.v1.Update.Endpoint.UpdateStoreAsync",
+  "scenarios": [
+    {
+      "test": "Products.Tests.Endpoints.Stores.StatusGuardTests.Update_StoreNotActive_ReturnsConflictWithTheStatusKey(status: Inactive, _: \"StoreIsInactive\")",
+      "status": 409,
+      "errorKey": "StoreIsInactive",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.Stores.StatusGuardTests.Update_StoreNotActive_ReturnsConflictWithTheStatusKey(status: PendingApproval, _: \"StoreIsPendingApproval\")",
+      "status": 409,
+      "errorKey": "StoreIsPendingApproval",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.Stores.StatusGuardTests.Update_StoreNotActive_ReturnsConflictWithTheStatusKey(status: Suspended, _: \"StoreIsSuspended\")",
+      "status": 409,
+      "errorKey": "StoreIsSuspended",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.Stores.UpdateTests.Update_ActiveStore_ChangesNameDescriptionAndAddressAndRecordsAnEventForEach",
+      "status": 204,
+      "rows": [
+        "Store Modified: Address, Description, Name"
+      ],
+      "domainEvents": [
+        "Store:V1StoreNameUpdatedDomainEvent",
+        "Store:V1StoreDescriptionUpdatedDomainEvent",
+        "Store:V2StoreAddressUpdatedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

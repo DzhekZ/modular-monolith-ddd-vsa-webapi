@@ -1,9 +1,11 @@
+using Common.Tests.Helpers;
 using System.Linq.Expressions;
 using Common.Application.BackgroundJobs;
 using Common.Application.Options;
 using Common.Infrastructure.Security;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Scenarios;
 using Inventory.Application.Persistence;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Infrastructure.WarehouseSecrets;
@@ -47,6 +49,12 @@ public class WarehouseSecretReprotectSweepServiceTests(IntegrationTestWebAppFact
         await sweep.SweepAsync();
     }
 
+    // As the host builds it: its keys are the ones after the rotation, see IntegrationTestWebAppFactory.
+    private Task SweepThroughHostAsync()
+    {
+        return ScenarioActs.SweepAsync<WarehouseSecretReprotectSweepService>(Root, s => s.SweepAsync(CancellationToken.None));
+    }
+
     private Task<WarehouseConnection> SeedAsync(SecretProtector apiCredentialKey, SecretProtector webhookSecretKey)
     {
         return Keys.SeedConnectionAsync(
@@ -55,7 +63,7 @@ public class WarehouseSecretReprotectSweepServiceTests(IntegrationTestWebAppFact
 
     private Task<List<WarehouseSecretsReprotectRequestedIntegrationEvent>> QueuedAsync()
     {
-        return StockLevelTestData.QueuedEventsAsync<WarehouseSecretsReprotectRequestedIntegrationEvent>(Root);
+        return OutboxQueue.QueuedEventsAsync<WarehouseSecretsReprotectRequestedIntegrationEvent>(Root);
     }
 
     [Fact]
@@ -65,7 +73,10 @@ public class WarehouseSecretReprotectSweepServiceTests(IntegrationTestWebAppFact
         await SeedAsync(Keys.Rotating, Keys.Rotating);
         var before = await WarehouseConnectionTestData.ReloadAsync(Root, old.Id);
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         var message = Assert.Single(await QueuedAsync());
         Assert.Equal([old.Id.Value], message.ConnectionIds.ToArray());
@@ -80,7 +91,10 @@ public class WarehouseSecretReprotectSweepServiceTests(IntegrationTestWebAppFact
         await SeedAsync(Keys.Rotating, Keys.Rotating);
         await SeedAsync(Keys.Rotating, Keys.Rotating);
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         Assert.Empty(await QueuedAsync());
     }

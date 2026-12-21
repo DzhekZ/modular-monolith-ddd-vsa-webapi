@@ -1,9 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Domain.StronglyTypedIds;
+using Common.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Products.Domain.Products;
 using Products.Domain.Products.DomainEvents.v1;
+using Products.Domain.Products.Errors;
 using Products.Tests.Support;
 using Xunit;
 using MyGetResponse = Products.Endpoints.Products.v1.My.Get.Response;
@@ -30,7 +32,11 @@ public class MySetPackageDimensionsTests(IntegrationTestWebAppFactory factory) :
     {
         var product = await SeedProductAsync();
 
-        using var response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body());
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var stored = await Db.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
@@ -44,7 +50,11 @@ public class MySetPackageDimensionsTests(IntegrationTestWebAppFactory factory) :
     {
         var product = await SeedProductAsync();
 
-        using var response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body(width: 0m));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body(width: 0m));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var stored = await Db.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
@@ -52,11 +62,33 @@ public class MySetPackageDimensionsTests(IntegrationTestWebAppFactory factory) :
     }
 
     [Fact]
+    public async Task MySetPackageDimensions_WithASideThatRoundsToZero_ReturnsInvalidPackageDimensionsAndStoresNothing()
+    {
+        var product = await SeedProductAsync();
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            // Above zero, so the request passes validation, and zero at the two decimals that are stored.
+            response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body(width: 0.001m));
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(ProductErrors.InvalidPackageDimensions.Key, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var stored = await Db.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
+        Assert.Null(stored.PackageDimensions);
+    }
+
+    [Fact]
     public async Task MySetPackageDimensions_OnAnotherOwnersProduct_ReturnsNotFound()
     {
-        var product = await SeedProductAsync(new ApplicationUserId(Guid.NewGuid()));
+        var product = await SeedProductAsync(new ApplicationUserId(TestIds.Next()));
 
-        using var response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PutAsJsonAsync(Route(product), Body());
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -65,10 +97,14 @@ public class MySetPackageDimensionsTests(IntegrationTestWebAppFactory factory) :
     public async Task MyGet_ReturnsThePackageDimensionsAndNullWhenNoneAreSet()
     {
         var withDimensions = await SeedProductAsync();
-        var without = (await ProductsSeed.StoreWithProductsAsync(Db, new ApplicationUserId(Guid.NewGuid()), "Chair")).Products[0];
+        var without = (await ProductsSeed.StoreWithProductsAsync(Db, new ApplicationUserId(TestIds.Next()), "Chair")).Products[0];
         using var set = await AuthorizedClient().PutAsJsonAsync(Route(withDimensions), Body());
 
-        using var response = await AuthorizedClient().GetAsync(new Uri($"/v1/products/my/{withDimensions.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri($"/v1/products/my/{withDimensions.Id}", UriKind.Relative));
+        }
         var body = await response.Content.ReadFromJsonAsync<MyGetResponse>(JsonSerializerOptions);
 
         Assert.Equal(30.5m, body!.PackageDimensions!.LengthCm);

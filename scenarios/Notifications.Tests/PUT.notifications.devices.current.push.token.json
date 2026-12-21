@@ -1,0 +1,42 @@
+{
+  "entry": "PUT /notifications/devices/current/push-token",
+  "handler": "Notifications.Infrastructure.Devices.UpdateCurrentPushToken.Endpoint.UpdateCurrentPushToken",
+  "scenarios": [
+    {
+      "test": "Notifications.Tests.Devices.DeviceRegistrationTests.UpdatePushToken_Anonymous_Returns401",
+      "status": 401,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Notifications.Tests.Devices.DeviceRegistrationTests.UpdatePushToken_CallerWithoutASession_Returns404RegistrationNotFound",
+      "status": 404,
+      "errorKey": "RegistrationNotFound",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Notifications.Tests.Devices.DeviceRegistrationTests.UpdatePushToken_CurrentSessionRegistered_UpdatesToken",
+      "status": 204,
+      "rows": [
+        "DeviceRegistration Modified: PushToken, PushTokenUpdatedOn"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Notifications.Tests.Devices.DeviceRegistrationTests.UpdatePushToken_NoRegistrationForSession_Returns404",
+      "status": 404,
+      "errorKey": "NotFound",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

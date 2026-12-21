@@ -1,9 +1,11 @@
+using Common.Tests.Helpers;
 using System.Linq.Expressions;
 using System.Net;
 using Common.Application.BackgroundJobs;
 using Common.Application.Options;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Scenarios;
 using Inventory.Application.Persistence;
 using Inventory.Infrastructure.StockPushes;
 using Inventory.Tests.Support;
@@ -36,24 +38,29 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
         var sweep = new StockPushSweepService(
             services.GetRequiredService<IInventoryDbContext>(),
             services.GetRequiredService<EventBus.IIntegrationEventOutbox>(),
-            TimeProvider.System,
+            HostClock,
             TestInventoryOptions.Wrapped(configure),
             NullLogger<StockPushSweepService>.Instance);
 
         await sweep.SweepAsync();
     }
 
+    private Task SweepThroughHostAsync()
+    {
+        return ScenarioActs.SweepAsync<StockPushSweepService>(Root, s => s.SweepAsync(CancellationToken.None));
+    }
+
     /// <summary>A store with one marked stock level whose mark was made <paramref name="age" /> ago.</summary>
     private async Task<SeededStore> SeedMarkedStoreAsync(TimeSpan age, bool withConnection = true)
     {
         var store = await StockPushTestData.SeedStoreAsync(Root, withConnection: withConnection);
-        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, DateTimeOffset.UtcNow - age);
+        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, HostNow - age);
         return store;
     }
 
     private async Task<List<StockPushDueIntegrationEvent>> DueEventsAsync()
     {
-        return await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root);
+        return await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root);
     }
 
     [Fact]
@@ -61,7 +68,10 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
     {
         var old = await SeedMarkedStoreAsync(TimeSpan.FromMinutes(10));
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         var due = Assert.Single(await DueEventsAsync());
         Assert.Equal(old.Connection!.Id.Value, due.ConnectionId);
@@ -75,7 +85,7 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
         var store = await StockPushTestData.SeedStoreAsync(Root, stockLevels: 3);
         foreach (var stockLevel in store.StockLevels)
         {
-            await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, DateTimeOffset.UtcNow.AddMinutes(-10));
+            await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, HostNow.AddMinutes(-10));
         }
 
         await SweepAsync();
@@ -88,7 +98,10 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
     {
         await SeedMarkedStoreAsync(TimeSpan.FromSeconds(5));
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         Assert.Empty(await DueEventsAsync());
     }
@@ -107,7 +120,7 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
     public async Task Sweep_OldMarkOfADeactivatedConnection_QueuesNothingAndTheMarkStays()
     {
         var store = await StockPushTestData.SeedStoreAsync(Root, deactivated: true);
-        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, DateTimeOffset.UtcNow.AddMinutes(-10));
+        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, HostNow.AddMinutes(-10));
 
         await SweepAsync();
 
@@ -119,7 +132,7 @@ public class StockPushSweepServiceTests(IntegrationTestWebAppFactory factory) : 
     public async Task Sweep_StoreGetsANewActiveConnectionAfterTheOldOneWasDeactivated_PicksUpTheStayingMarksForTheNewConnection()
     {
         var store = await StockPushTestData.SeedStoreAsync(Root, deactivated: true);
-        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, DateTimeOffset.UtcNow.AddMinutes(-10));
+        await StockPushTestData.MarkAsync(Root, store.StockLevels.Single(), store.StoreId, HostNow.AddMinutes(-10));
         var (replacement, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId);
 
         await SweepAsync();

@@ -160,6 +160,20 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Inventory.Endpoints", "src\
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Inventory.Tests", "src\Modules\Inventory\Inventory.Tests\Inventory.Tests.csproj", "{81A7E26B-9F26-4661-9E36-6A26F4D52F4F}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{07C2787E-EAC7-C090-1BA3-A61EC2A24D84}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BehaviorTracer", "tools\BehaviorTracer\BehaviorTracer.csproj", "{B0862EA6-F848-4EDD-9BE4-768AFE8CF65A}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BehaviorTracer.Tests", "tools\BehaviorTracer.Tests\BehaviorTracer.Tests.csproj", "{C236A3A5-D3DD-4544-80D5-1DA60C75514D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ReferenceGenerators", "tools\ReferenceGenerators\ReferenceGenerators.csproj", "{E7280CE8-E576-473C-830A-929EBC14B928}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ReferenceGenerators.Tests", "tools\ReferenceGenerators.Tests\ReferenceGenerators.Tests.csproj", "{C4EEC033-177E-4671-8614-7E99F24D9DC2}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScenarioAudit", "tools\ScenarioAudit\ScenarioAudit.csproj", "{DCA6A97C-6ECE-4E64-8A8D-7066D908D16F}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ScenarioAudit.Tests", "tools\ScenarioAudit.Tests\ScenarioAudit.Tests.csproj", "{681A4286-1833-48BF-A710-B53120AAAF98}"
+EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AppHost", "src\Host\AppHost\AppHost.csproj", "{06F91A40-03AE-4DAD-8304-38B646E0E8EB}"
 EndProject
 Global
@@ -564,18 +578,6 @@ Global
 		{81A7E26B-9F26-4661-9E36-6A26F4D52F4F}.Release|x64.Build.0 = Release|Any CPU
 		{81A7E26B-9F26-4661-9E36-6A26F4D52F4F}.Release|x86.ActiveCfg = Release|Any CPU
 		{81A7E26B-9F26-4661-9E36-6A26F4D52F4F}.Release|x86.Build.0 = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|x64.ActiveCfg = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|x64.Build.0 = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|x86.ActiveCfg = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Debug|x86.Build.0 = Debug|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|Any CPU.Build.0 = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|x64.ActiveCfg = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|x64.Build.0 = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|x86.ActiveCfg = Release|Any CPU
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -629,7 +631,6 @@ Global
 		{F14B1D8A-2A04-4A89-B079-3F84C6DB4546} = {F5875B43-19ED-2065-58CC-C5DCA1A23555}
 		{8730AB92-E490-4544-A5C7-146B6BCC65C8} = {F5875B43-19ED-2065-58CC-C5DCA1A23555}
 		{81A7E26B-9F26-4661-9E36-6A26F4D52F4F} = {F5875B43-19ED-2065-58CC-C5DCA1A23555}
-		{06F91A40-03AE-4DAD-8304-38B646E0E8EB} = {A079F5A6-9723-4209-89B5-12760DF81F99}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {63C0CEE2-E69F-4EFC-AF54-926D251EB97C}

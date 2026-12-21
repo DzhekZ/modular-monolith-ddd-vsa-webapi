@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
+using Inventory.Infrastructure.Persistence;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.StockReservations.DomainEvents.v1;
@@ -29,12 +31,24 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
         factory.Warehouse.Reset();
     }
 
-    private async Task<StockReservation> SeedReadOnlyReservationAsync(DateTimeOffset? deadline = null)
+    private async Task<StockReservation> SeedReadOnlyReservationAsync(DateTimeOffset? deadline = null, bool attemptUnanswered = false)
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId);
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
-        return await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, readOnly: true, deadline: deadline);
+        if (!attemptUnanswered)
+        {
+            return await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, readOnly: true, deadline: deadline);
+        }
+
+        // A reservation turns read-only after the attempt: a read-only one takes no release command.
+        var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, deadline: deadline);
+        await WarehouseConnectionTestData.BeginReleaseAttemptAsync(Factory.Services, reservation.Id);
+        await using var scope = Factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+        await db.Database.ExecuteSqlAsync(
+            $"""UPDATE "Inventory"."StockReservations" SET "IsReadOnly" = TRUE, "Version" = "Version" + 1 WHERE "Id" = {reservation.Id.Value}""");
+        return reservation;
     }
 
     [Fact]
@@ -42,8 +56,12 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await StockLevelTestData.AuthedClient(Factory).PostAsJsonAsync(
-            new Uri($"/v1/stock-reservations/{reservation.Id}/commit", UriKind.Relative), new { providerReference = "WH-1" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory).PostAsJsonAsync(
+                new Uri($"/v1/stock-reservations/{reservation.Id}/commit", UriKind.Relative), new { providerReference = "WH-1" });
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains(StockReservationErrors.ReservationReadOnly.Key, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -57,8 +75,12 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await StockLevelTestData.AuthedClient(Factory)
-            .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory)
+                .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -72,8 +94,12 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await StockLevelTestData.AuthedClient(Factory)
-            .GetAsync(new Uri($"/v1/stock-reservations/{reservation.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory)
+                .GetAsync(new Uri($"/v1/stock-reservations/{reservation.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<GetResponse>(JsonSerializerOptions);
@@ -85,7 +111,7 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     [Fact]
     public async Task Sweep_ReadOnlyReservationPastItsDeadline_IsLeftAlone()
     {
-        var reservation = await SeedReadOnlyReservationAsync(DateTimeOffset.UtcNow.AddDays(-1));
+        var reservation = await SeedReadOnlyReservationAsync(HostNow.AddDays(-1));
 
         using var scope = Factory.Services.CreateScope();
         await scope.ServiceProvider.GetRequiredService<StockReservationExpirySweepService>().SweepAsync();
@@ -105,7 +131,11 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -117,9 +147,31 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
         Assert.Single(await RecordedEventsAsync<V1StockReservationReleasedDomainEvent>(reservation.Id));
 
         // Released is final for the commands, but a command no longer answers ReservationReadOnly.
-        var release = await StockLevelTestData.AuthedClient(Factory)
-            .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        HttpResponseMessage release;
+        using (Act())
+        {
+            release = await StockLevelTestData.AuthedClient(Factory)
+                .PostAsync(new Uri($"/v1/stock-reservations/{reservation.Id}/release", UriKind.Relative), null);
+        }
         Assert.Equal(HttpStatusCode.NoContent, release.StatusCode);
+    }
+
+    [Fact]
+    public async Task ResolveReadOnly_ToReleasedWhileAReleaseAttemptIsUnanswered_LeavesNoPendingAttempt()
+    {
+        var reservation = await SeedReadOnlyReservationAsync(attemptUnanswered: true);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
+        Assert.Equal(ReservationStatus.Released, reloaded.Status);
+        Assert.Null(reloaded.LastReleaseAttemptReference);
+        Assert.Null(reloaded.LastReleaseAttemptOn);
     }
 
     [Fact]
@@ -127,14 +179,18 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await ResolveAsync(reservation.Id, new { targetStatus = "Committed", providerReference = "WH-7" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Committed", providerReference = "WH-7" });
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
         Assert.Equal(ReservationStatus.Committed, reloaded.Status);
         Assert.Equal("WH-7", reloaded.ProviderReference);
         Assert.False(reloaded.IsReadOnly);
-        var queued = await StockLevelTestData.QueuedEventsAsync<StockReservationCommittedIntegrationEvent>(Factory.Services);
+        var queued = await OutboxQueue.QueuedEventsAsync<StockReservationCommittedIntegrationEvent>(Factory.Services);
         Assert.Single(queued, e => e.ReservationId == reservation.Id.Value);
     }
 
@@ -143,7 +199,11 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await ResolveAsync(reservation.Id, new { targetStatus = "Committed" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Committed" });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(StockReservationErrors.ProviderReferenceRequired.Key, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -155,11 +215,15 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     [Fact]
     public async Task ResolveReadOnly_WritableReservation_ReturnsConflict()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId);
 
-        var response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Contains(StockReservationErrors.NotReadOnly.Key, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -170,7 +234,11 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var reservation = await SeedReadOnlyReservationAsync();
 
-        var response = await ResolveAsync(reservation.Id, new { targetStatus = "Active" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Active" });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -180,9 +248,68 @@ public class ReadOnlyReservationTests(IntegrationTestWebAppFactory factory) : Ba
     [Fact]
     public async Task ResolveReadOnly_UnknownReservation_ReturnsNotFound()
     {
-        var response = await ResolveAsync(StockReservationId.New(), new { targetStatus = "Released" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(new StockReservationId(TestIds.Next()), new { targetStatus = "Released" });
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ResolveReadOnly_ToExpired_LiftsTheFlagAndExpiresTheReservation()
+    {
+        var reservation = await SeedReadOnlyReservationAsync();
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Expired" });
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
+        Assert.Equal(ReservationStatus.Expired, reloaded.Status);
+        Assert.False(reloaded.IsReadOnly);
+    }
+
+    [Fact]
+    public async Task ResolveReadOnly_ToCommittedPastTheDeadline_IsRefusedAndStaysReadOnly()
+    {
+        var reservation = await SeedReadOnlyReservationAsync(HostNow.AddMinutes(-5));
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Committed", providerReference = "WH-7" });
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("DeadlinePassed", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
+        Assert.Equal(ReservationStatus.Active, reloaded.Status);
+        Assert.True(reloaded.IsReadOnly);
+    }
+
+    [Fact]
+    public async Task ResolveReadOnly_CommittedReservationToReleased_IsRefusedAsNotAllowedAndStaysReadOnly()
+    {
+        var seeded = await SeedReadOnlyReservationAsync();
+        var reservation = await WarehouseConnectionTestData.SeedReservationAsync(
+            Factory.Services, seeded.ProductId, committed: true, readOnly: true);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ResolveAsync(reservation.Id, new { targetStatus = "Released" });
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("ResolutionNotAllowed", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
+        Assert.Equal(ReservationStatus.Committed, reloaded.Status);
+        Assert.True(reloaded.IsReadOnly);
     }
 
     private async Task<List<T>> RecordedEventsAsync<T>(StockReservationId id) where T : class

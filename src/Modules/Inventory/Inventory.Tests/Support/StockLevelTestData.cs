@@ -3,6 +3,7 @@ using Common.Infrastructure.Persistence.Outbox;
 using Common.Domain.StronglyTypedIds;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Application.ProductSummaries;
 using Inventory.Application.StoreAccesses;
@@ -64,7 +65,7 @@ internal static class StockLevelTestData
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
 
-        var stockLevel = StockLevel.Create(productId ?? DefaultIdType.CreateVersion7(), quantityOnHand);
+        var stockLevel = StockLevel.Create(productId ?? TestIds.Next(), quantityOnHand);
         stockLevel.ChangeLowStockThreshold(lowStockThreshold);
         db.StockLevels.Add(stockLevel);
         await db.SaveChangesAsync();
@@ -88,15 +89,5 @@ internal static class StockLevelTestData
             .Where(m => m.StockLevelId == id)
             .OrderBy(m => m.Sequence)
             .ToListAsync();
-    }
-
-    /// <summary>Unprocessed outbox rows carrying <typeparamref name="TEvent" />; the outbox processor is off in slice tests.</summary>
-    public static async Task<List<TEvent>> QueuedEventsAsync<TEvent>(IServiceProvider services)
-        where TEvent : IntegrationEvent
-    {
-        await using var scope = services.CreateAsyncScope();
-        var outboxDb = scope.ServiceProvider.GetRequiredService<IOutboxDbContext>();
-        var messages = await outboxDb.OutboxMessages.AsNoTracking().Where(m => !m.IsProcessed).ToListAsync();
-        return messages.Select(m => m.Event).OfType<TEvent>().ToList();
     }
 }

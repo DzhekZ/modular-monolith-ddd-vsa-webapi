@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Bogus;
 using Common.Application.Pagination;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Products.Application.Persistence;
 using Products.Domain.ProductTemplates;
@@ -15,8 +15,6 @@ namespace Products.Tests.Endpoints.ProductTemplates;
 [Collection("IntegrationTestCollection")]
 public class SearchTests : BaseIntegrationTest
 {
-    private readonly Faker _faker = new();
-
     public SearchTests(IntegrationTestWebAppFactory factory) : base(factory)
     {
     }
@@ -33,8 +31,8 @@ public class SearchTests : BaseIntegrationTest
 
         var targetBrand = "TargetBrandXYZ";
         db.ProductTemplates.AddRange(
-            MakeTemplate(_faker.Company.CompanyName(), _faker.Commerce.ProductName(), _faker.Commerce.Color()),
-            MakeTemplate(_faker.Company.CompanyName(), _faker.Commerce.ProductName(), _faker.Commerce.Color()),
+            MakeTemplate(TestData.CompanyName(), TestData.ProductName(), TestData.Color()),
+            MakeTemplate(TestData.CompanyName(), TestData.ProductName(), TestData.Color()),
             MakeTemplate(targetBrand, "Model A", "Red"),
             MakeTemplate(targetBrand, "Model B", "Blue")
         );
@@ -44,7 +42,11 @@ public class SearchTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act
-        var response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&Brand={targetBrand}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&Brand={targetBrand}", UriKind.Relative));
+        }
 
         // Assert
         response.EnsureSuccessStatusCode();
@@ -64,7 +66,7 @@ public class SearchTests : BaseIntegrationTest
 
         var targetColor = "UniqueColorZZZ";
         db.ProductTemplates.AddRange(
-            MakeTemplate(_faker.Company.CompanyName(), _faker.Commerce.ProductName(), _faker.Commerce.Color()),
+            MakeTemplate(TestData.CompanyName(), TestData.ProductName(), TestData.Color()),
             MakeTemplate("Brand Z", "Model C", targetColor)
         );
         await db.SaveChangesAsync();
@@ -73,7 +75,11 @@ public class SearchTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act
-        var response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&Color={targetColor}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&Color={targetColor}", UriKind.Relative));
+        }
 
         // Assert
         response.EnsureSuccessStatusCode();
@@ -91,7 +97,11 @@ public class SearchTests : BaseIntegrationTest
         var client = Factory.CreateClient();
 
         // Act
-        var response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10", UriKind.Relative));
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
@@ -115,7 +125,11 @@ public class SearchTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act: "patagonia" only matches the first template's brand
-        var response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm=patagonia", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm=patagonia", UriKind.Relative));
+        }
 
         // Assert
         response.EnsureSuccessStatusCode();
@@ -142,7 +156,11 @@ public class SearchTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act: "turquoise" only exists in the first template's color
-        var response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm=turquoise", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm=turquoise", UriKind.Relative));
+        }
 
         // Assert
         response.EnsureSuccessStatusCode();
@@ -162,7 +180,11 @@ public class SearchTests : BaseIntegrationTest
         var tooLongSearchTerm = new string('a', 257); // MaxLength is 256
 
         // Act
-        var response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm={tooLongSearchTerm}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri($"/v1/product-templates/search?PageNumber=1&PageSize=10&SearchTerm={tooLongSearchTerm}", UriKind.Relative));
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

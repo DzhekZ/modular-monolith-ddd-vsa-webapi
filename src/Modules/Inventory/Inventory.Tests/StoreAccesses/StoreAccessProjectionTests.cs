@@ -1,6 +1,7 @@
 using Common.Domain.StronglyTypedIds;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.IntegrationEventHandlers;
 using Inventory.Application.Persistence;
 using Inventory.Application.StoreAccesses;
@@ -18,7 +19,7 @@ namespace Inventory.Tests.StoreAccesses;
 [Collection("IntegrationTestCollection")]
 public class StoreAccessProjectionTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTest(factory)
 {
-    private static readonly ApplicationUserId Owner = new(DefaultIdType.CreateVersion7());
+    private static readonly ApplicationUserId Owner = new(DefaultIdType.Parse("018f2a00-0000-7000-8000-000000000007"));
 
     private Task DeliverAsync(StoreAccessChangedIntegrationEvent @event)
     {
@@ -36,9 +37,12 @@ public class StoreAccessProjectionTests(IntegrationTestWebAppFactory factory) : 
     [Fact]
     public async Task Consume_UnknownStore_CreatesTheRow()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
 
-        await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, true, 1));
+        using (Act())
+        {
+            await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, true, 1));
+        }
 
         var row = await RowAsync(storeId);
         Assert.Equal(Owner, row.OwnerId);
@@ -49,10 +53,13 @@ public class StoreAccessProjectionTests(IntegrationTestWebAppFactory factory) : 
     [Fact]
     public async Task Consume_NewerVersion_ClosesTheStore()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, true, 1));
 
-        await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, false, 2));
+        using (Act())
+        {
+            await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, false, 2));
+        }
 
         var row = await RowAsync(storeId);
         Assert.False(row.IsActive);
@@ -63,10 +70,13 @@ public class StoreAccessProjectionTests(IntegrationTestWebAppFactory factory) : 
     [Fact]
     public async Task Consume_StaleVersion_LeavesTheRowUntouched()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, false, 3));
 
-        await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, true, 2));
+        using (Act())
+        {
+            await DeliverAsync(new StoreAccessChangedIntegrationEvent(storeId, Owner, true, 2));
+        }
 
         var row = await RowAsync(storeId);
         Assert.False(row.IsActive);

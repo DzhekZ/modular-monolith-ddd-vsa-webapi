@@ -4,6 +4,7 @@ using System.Text;
 using Common.Application.Auth;
 using Common.Domain.StronglyTypedIds;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Tests.Support;
@@ -25,7 +26,7 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
 {
     private static readonly Uri Route = new("/v1/warehouse-connections/my", UriKind.Relative);
 
-    private static ApplicationUserId NewOwner() => new(DefaultIdType.CreateVersion7());
+    private static ApplicationUserId NewOwner() => new(TestIds.Next());
 
     private static object BodyOf(
         DefaultIdType storeId, string provider = "FormApi", string baseUrl = "https://warehouse.example-partner.local/api")
@@ -44,10 +45,14 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     public async Task Create_OwnerOfAnActiveStore_ConnectsItWithBothSecretsEncryptedAndShowsTheWebhookSecretOnce()
     {
         var owner = NewOwner();
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner);
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var created = (await response.Content.ReadFromJsonAsync<Response>(JsonSerializerOptions))!;
@@ -65,10 +70,14 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     [Fact]
     public async Task Create_StoreOfAnotherOwner_ReturnsNotFoundAndStoresNothing()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, NewOwner());
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, NewOwner()).PostAsJsonAsync(Route, BodyOf(storeId));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, NewOwner()).PostAsJsonAsync(Route, BodyOf(storeId));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.False(await AnyConnectionOfAsync(storeId));
@@ -78,10 +87,14 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     public async Task Create_StoreThatIsNotActive_ReturnsNotFoundAndStoresNothing()
     {
         var owner = NewOwner();
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner, isActive: false);
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.False(await AnyConnectionOfAsync(storeId));
@@ -90,9 +103,13 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     [Fact]
     public async Task Create_StoreTheCopyHasNeverSeen_ReturnsNotFoundAndStoresNothing()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, NewOwner()).PostAsJsonAsync(Route, BodyOf(storeId));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, NewOwner()).PostAsJsonAsync(Route, BodyOf(storeId));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.False(await AnyConnectionOfAsync(storeId));
@@ -102,11 +119,15 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     public async Task Create_StoreAlreadyHasAnActiveConnection_ReturnsConflict()
     {
         var owner = NewOwner();
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner);
         await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId);
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, owner).PostAsJsonAsync(Route, BodyOf(storeId));
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
     }
@@ -116,11 +137,15 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     public async Task Create_BaseUrlLeadingToAnInternalAddress_ReturnsBadRequestAndStoresNothing()
     {
         var owner = NewOwner();
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner);
 
-        var response = await StockLevelTestData.AuthedClientOf(Factory, owner)
-            .PostAsJsonAsync(Route, BodyOf(storeId, baseUrl: "https://169.254.169.254/latest/meta-data"));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClientOf(Factory, owner)
+                .PostAsJsonAsync(Route, BodyOf(storeId, baseUrl: "https://169.254.169.254/latest/meta-data"));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.False(await AnyConnectionOfAsync(storeId));
@@ -129,7 +154,11 @@ public class MyCreateTests(IntegrationTestWebAppFactory factory) : BaseIntegrati
     [Fact]
     public async Task Create_WithoutAuthentication_ReturnsUnauthorized()
     {
-        var response = await Factory.CreateClient().PostAsJsonAsync(Route, BodyOf(DefaultIdType.CreateVersion7()));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, BodyOf(TestIds.Next()));
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

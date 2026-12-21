@@ -1,9 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Bogus;
 using Common.Domain.StronglyTypedIds;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
 using Products.Application.Persistence;
 using Products.Domain.Stores;
@@ -15,8 +15,6 @@ namespace Products.Tests.Endpoints.Stores;
 [Collection("IntegrationTestCollection")]
 public class MyGetTests : BaseIntegrationTest
 {
-    private readonly Faker _faker = new();
-
     public MyGetTests(IntegrationTestWebAppFactory factory) : base(factory)
     {
     }
@@ -29,7 +27,7 @@ public class MyGetTests : BaseIntegrationTest
         var db = scope.ServiceProvider.GetRequiredService<IProductsDbContext>();
         var ownerId = new ApplicationUserId(TestAuthHandler.DefaultUserId);
 
-        var store = Store.Create(ownerId, _faker.Company.CompanyName(), _faker.Lorem.Sentence(), _faker.Address.FullAddress());
+        var store = Store.Create(ownerId, TestData.CompanyName(), TestData.Sentence(), TestData.FullAddress());
         db.Stores.Add(store);
         await db.SaveChangesAsync();
 
@@ -37,7 +35,11 @@ public class MyGetTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act
-        var response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        }
 
         // Assert
         if (!response.IsSuccessStatusCode)
@@ -62,7 +64,11 @@ public class MyGetTests : BaseIntegrationTest
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act
-        var response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -75,7 +81,11 @@ public class MyGetTests : BaseIntegrationTest
         var client = Factory.CreateClient();
 
         // Act
-        var response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);

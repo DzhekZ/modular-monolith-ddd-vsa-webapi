@@ -4,6 +4,7 @@ using System.Text.Json;
 using Common.Application.Pagination;
 using Common.IntegrationEvents;
 using Common.Domain.StronglyTypedIds;
+using Common.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Products.Domain.Stores;
 using Products.Tests.Support;
@@ -19,7 +20,7 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
 {
     private async Task<Store> SeedAsync(StoreStatus status, ApplicationUserId? owner = null)
     {
-        var store = Store.Apply(owner ?? new ApplicationUserId(Guid.NewGuid()), $"Store {Guid.NewGuid():N}", "Description", "Address");
+        var store = Store.Apply(owner ?? new ApplicationUserId(TestIds.Next()), $"Store {TestIds.Token()}", "Description", "Address");
         store.ClearEvents();
 
         // Walk the status through the aggregate, the only place that changes it.
@@ -60,10 +61,14 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     [Fact]
     public async Task Approve_PendingStore_ActivatesItAndQueuesTheApprovedEventForTheOwner()
     {
-        var owner = new ApplicationUserId(Guid.NewGuid());
+        var owner = new ApplicationUserId(TestIds.Next());
         var store = await SeedAsync(StoreStatus.PendingApproval, owner);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "approve"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "approve"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(StoreStatus.Active, await StatusOfAsync(store.Id));
@@ -77,7 +82,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.Inactive);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "approve"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "approve"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("NotPendingApproval", await ErrorKeyAsync(response));
@@ -89,7 +98,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.PendingApproval);
 
-        using var response = await Factory.CreateClient().PostAsync(Route(store.Id, "approve"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsync(Route(store.Id, "approve"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -99,7 +112,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.Active);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "suspend"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "suspend"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(StoreStatus.Suspended, await StatusOfAsync(store.Id));
@@ -110,7 +127,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.PendingApproval);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "suspend"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "suspend"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("NotActive", await ErrorKeyAsync(response));
@@ -121,7 +142,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.Suspended);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "reinstate"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "reinstate"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(StoreStatus.Active, await StatusOfAsync(store.Id));
@@ -132,7 +157,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.Inactive);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "reinstate"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "reinstate"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("NotSuspended", await ErrorKeyAsync(response));
@@ -143,7 +172,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.Suspended);
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id, "deactivate"), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id, "deactivate"), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(StoreStatus.Inactive, await StatusOfAsync(store.Id));
@@ -156,7 +189,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
         await SeedAsync(StoreStatus.Active);
         var second = await SeedAsync(StoreStatus.PendingApproval);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/applications?PageNumber=1&PageSize=10", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/applications?PageNumber=1&PageSize=10", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var page = await response.Content.ReadFromJsonAsync<PaginationResponse<ListApplicationsResponse>>(JsonSerializerOptions);
@@ -171,7 +208,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(status);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/{store.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/{store.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -179,10 +220,14 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     [Fact]
     public async Task GetApplication_PendingStore_ReturnsTheApplication()
     {
-        var owner = new ApplicationUserId(Guid.NewGuid());
+        var owner = new ApplicationUserId(TestIds.Next());
         var store = await SeedAsync(StoreStatus.PendingApproval, owner);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var application = await response.Content.ReadFromJsonAsync<GetApplicationResponse>(JsonSerializerOptions);
@@ -202,7 +247,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(status);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -212,7 +261,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         var store = await SeedAsync(StoreStatus.PendingApproval);
 
-        using var response = await Factory.CreateClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().GetAsync(new Uri($"/v1/stores/applications/{store.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -227,7 +280,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
         var notActive = await SeedAsync(status);
         var active = await SeedAsync(StoreStatus.Active);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/search?PageNumber=1&PageSize=50", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/search?PageNumber=1&PageSize=50", UriKind.Relative));
+        }
 
         var page = await response.Content.ReadFromJsonAsync<PaginationResponse<SearchResponse>>(JsonSerializerOptions);
         Assert.NotNull(page);
@@ -241,7 +298,11 @@ public class ApprovalLifecycleTests(IntegrationTestWebAppFactory factory) : Prod
     {
         await SeedAsync(StoreStatus.PendingApproval, DefaultUser);
 
-        using var response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri("/v1/stores/my", UriKind.Relative));
+        }
 
         var store = await response.Content.ReadFromJsonAsync<MyGetResponse>(JsonSerializerOptions);
         Assert.Equal(StoreStatus.PendingApproval, store!.Status);

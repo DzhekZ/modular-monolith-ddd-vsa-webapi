@@ -54,7 +54,7 @@ flowchart LR
     split ==> BUS
 ```
 
-The call site that works in-process works across processes without a single changed line, and the trace context travels with every message. A runnable two-process demo lives in [`docs/split-deployment-poc.md`](docs/split-deployment-poc.md).
+The call site that works in-process works across processes without a single changed line, and the trace context travels with every message. `SplitDeploymentTests` in `src/Host/Host.Tests` runs two processes with different modules against one broker.
 
 This is deployment isolation on demand, not full microservices. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) explains every decision, its trade-offs and where it stops.
 
@@ -123,7 +123,7 @@ Prefer one command? The .NET Aspire AppHost in `src/Host/AppHost` runs all four 
 dotnet run --project src/Host/AppHost
 ```
 
-Details are in [`docs/getting-started.md`](docs/getting-started.md#run-everything-with-net-aspire-instead).
+To run the API from the command line instead of Docker, keep the infrastructure of step 2 running, apply the migrations of step 3 and run `dotnet run --project src/Host/Host --launch-profile http`: it listens on http://localhost:6000, and the committed configuration already points at `localhost` and the ports Docker Compose publishes. In Visual Studio set the `docker-compose` project as the startup project, and Rider picks up the run configuration in `.run/`: both start the same `host` service as step 4.
 
 | What | Where |
 | :-- | :-- |
@@ -146,7 +146,7 @@ curl -s -X POST http://localhost:5001/tokens \
   -d '{"phoneNumber":"901111111111","otp":"123456","deviceId":"00000000-0000-4000-8000-000000000001","clientId":"mobile-app-1"}'
 ```
 
-The second call returns `accessToken`, `refreshToken` and their expiry times. Paste the access token into Swagger's **Authorize** button, or send it as `Authorization: Bearer <token>`. More seeded users, the email and password login and the whole Keycloak model are in [`keycloak/README.md`](keycloak/README.md). A fuller walkthrough with an IDE, a split deployment and the load test is in [`docs/getting-started.md`](docs/getting-started.md).
+The second call returns `accessToken`, `refreshToken` and their expiry times. Paste the access token into Swagger's **Authorize** button, or send it as `Authorization: Bearer <token>`. More seeded users, the email and password login and the whole Keycloak model are in [`keycloak/README.md`](keycloak/README.md). Three requests worth watching (two modules cooperating, queued work, a warehouse connection) and a table of the usual start-up problems are in [`docs/getting-started.md`](docs/getting-started.md).
 
 ## Modules
 
@@ -159,7 +159,7 @@ The second call returns `accessToken`, `refreshToken` and their expiry times. Pa
 | **Outbox** | Transactional outbox processor, cleanup, lag metrics and the inbox cleanup job. Loads on every instance. | Schema `Outbox` |
 | **BackgroundJobs** | Hangfire server, dashboard, job metrics and the no-overlap filter. Loads on every instance. | Schema `BackgroundJobs`, created by Hangfire itself |
 
-Routes, scopes, events, requests, jobs and configuration for each module are in [`docs/modules.md`](docs/modules.md).
+Routes, scopes, events, requests, jobs and settings are written from the code by `make reference-docs` into `build/knowledge/`, and what each module does is stated by the names of its tests.
 
 ## What is in the box
 
@@ -174,7 +174,7 @@ Routes, scopes, events, requests, jobs and configuration for each module are in 
 | Railway-oriented code | A `Result<T>` monad with `BindAsync`, `TapAsync`, `MapAsync` and `CombineAsync`. Errors carry a key, a parameter, a value and an HTTP status, and become localized `ProblemDetails`. |
 | Strongly typed ids | Ids are value types with EF converters, route binding and a Swagger schema filter. A test forbids reaching into `.Value` inside a query. |
 | Versioned, frozen domain events | A shipped `V1` event never changes. New shapes ship as `V2`. A contract test enforces which payload types an event may carry. |
-| Database per module | Each module owns a `DbContext` and a PostgreSQL schema. Point its connection string at another server to split the data. |
+| Schema per module | Each module owns a `DbContext` and a PostgreSQL schema, and no module reads another module's tables. All contexts share one connection string today, so giving a module its own database is a code change in the persistence setup (see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), decision 6). |
 
 ### Reliable messaging
 
@@ -232,7 +232,7 @@ Routes, scopes, events, requests, jobs and configuration for each module are in 
 
 | Capability | What you get |
 | :-- | :-- |
-| SMS, email, push | NetGSM, Brevo and Firebase Cloud Messaging adapters. Each has a `Dummy` provider that logs instead of sending, which startup validation rejects in Production. |
+| SMS, email, push | NetGSM, Brevo and Firebase Cloud Messaging adapters. Each has a `Dummy` provider that logs instead of sending, which startup validation rejects in Production, and a `None` provider for a deployment without that channel. |
 | OTP with quotas | Configurable code length, expiry, resend interval and per-recipient and daily send caps. Templates are localized. |
 | SignalR hub | `/hubs/notifications` for authenticated users, with an optional Redis backplane that production configuration requires by default. |
 | Device registry | Device sessions per user, push token updates and a scheduled reconciliation job. |
@@ -250,11 +250,11 @@ Routes, scopes, events, requests, jobs and configuration for each module are in 
 
 | Capability | What you get |
 | :-- | :-- |
-| Real-infrastructure tests | xUnit v3 on Microsoft.Testing.Platform with Testcontainers (PostgreSQL, Keycloak), Respawn resets, Bogus data and NSubstitute for external APIs only. |
+| Real-infrastructure tests | xUnit v3 on Microsoft.Testing.Platform with Testcontainers (PostgreSQL, Keycloak), Respawn resets, test data that is the same on every run and NSubstitute for external APIs only. |
 | CI matrix | Build, migration drift check, then one test job per module on separate runners. Release and hotfix branches, or a manual run with a tag, also build and push the Docker image. |
 | Load testing | A k6 suite with buyer, store owner, new store owner and admin scenarios (50 virtual users at peak). `make perf` runs it with the Aspire Dashboard open. |
 | Postman collection | `postman/ModularMonolith-API.postman_collection.json` covers the IAM, Products, Inventory and Notifications endpoints, including the HMAC-signed warehouse webhook. |
-| Compose variants | Full stack, app only, performance run and the two-instance split deployment. |
+| Compose variants | Full stack, app only and performance run. |
 | Localization | Turkish (default) and English through `Aigamo.ResXGenerator`, so every message is a strongly typed `IResxLocalizer` member. |
 | Strict compiler | `TreatWarningsAsErrors`, `AnalysisMode all` and SonarAnalyzer on every project. |
 
@@ -327,31 +327,27 @@ Everything goes through the Makefile.
 | Object storage | AWSSDK.S3 (any S3-compatible service) |
 | Spreadsheets | ExcelDataReader (reading `.xlsx` and `.xls` uploads) |
 | Providers | NetGSM (SMS), Brevo (email), Firebase Admin (push), reCAPTCHA |
-| Tests | xUnit v3, Testcontainers, Respawn, NetArchTest, Bogus, NSubstitute, k6 |
+| Tests | xUnit v3, Testcontainers, Respawn, NetArchTest, NSubstitute, k6 |
 
 ## Built for AI coding agents
 
 This repository treats AI agents as first-class contributors, because strict architecture is exactly what makes them useful.
 
-- [`CLAUDE.md`](CLAUDE.md) is the numbered rulebook an agent (or a new teammate) reads first: architecture, platform services, exemplar files to copy, persistence rules, testing rules and the options pattern.
-- [`.claude/commands/`](.claude/commands) holds 15 slash commands that encode the workflow: `plan-feature`, `scaffold-feature`, `scaffold-module`, `scaffold-test`, `execute-feature`, `add-integration-event`, `add-inter-module-request`, `manage-feature-flag`, `manage-migration`, `fix-bug`, `plan-refactor`, `execute-refactor`, `audit-architecture`, `verify-feature` and `update-dependencies`.
+- [`CLAUDE.md`](CLAUDE.md) and [`.claude/rules/`](.claude/rules) tell an agent (or a new teammate) what never to do here and which facts the code does not show. A rule that a test can enforce is a test.
+- [`.claude/commands/`](.claude/commands) holds two slash commands: `manage-migration` and `audit-architecture`.
 - Two hooks in [`.claude/hooks/`](.claude/hooks) stop an agent from creating a cross-module project reference, after a project file edit and again before a commit.
 - A generated knowledge graph in `graphify-out/` lets an agent answer "where does this live" without grepping the tree.
 - [`AGENTS.md`](AGENTS.md) points agents that look for that file to the rulebook, and the live site publishes an [`llms.txt`](site/llms.txt) index of the documents.
 
-Details are in [`docs/ai-workflow.md`](docs/ai-workflow.md). None of it is required: the code is ordinary .NET and works with any editor.
+None of it is required: the code is ordinary .NET and works with any editor.
 
 ## Documentation map
 
 | Document | Read it to |
 | :-- | :-- |
-| [`docs/getting-started.md`](docs/getting-started.md) | Run the system, try the API, run the tests, split the deployment, run the load test |
+| [`docs/getting-started.md`](docs/getting-started.md) | Try the API after the Quick start and fix the usual start-up problems |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Understand why the architecture looks the way it does |
-| [`docs/modules.md`](docs/modules.md) | See every module's routes, scopes, events, requests, jobs and settings |
-| [`docs/platform.md`](docs/platform.md) | See how the shared building blocks work and when to use each |
-| [`docs/full-text-search.md`](docs/full-text-search.md) | Add or tune multilingual search |
-| [`docs/split-deployment-poc.md`](docs/split-deployment-poc.md) | Watch two processes cooperate with no HTTP between them |
-| [`docs/ai-workflow.md`](docs/ai-workflow.md) | Use or adapt the agent workflow |
+| [`docs/full-text-search.md`](docs/full-text-search.md) | Understand why search is multilingual, accent-insensitive and ranked, and what it does not do |
 | [`keycloak/README.md`](keycloak/README.md) | Edit the realm, understand the permission model, rotate secrets |
 | [`src/Host/Host/Configurations/README.md`](src/Host/Host/Configurations/README.md) | Configure an environment and deploy |
 

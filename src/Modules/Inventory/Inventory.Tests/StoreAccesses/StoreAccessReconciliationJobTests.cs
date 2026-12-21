@@ -3,9 +3,12 @@ using Common.Domain.StronglyTypedIds;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.Products;
 using Common.Tests;
+using Common.Tests.Helpers;
+using Common.Tests.Scenarios;
 using Inventory.Application.Persistence;
 using Inventory.Application.StoreAccesses;
 using Inventory.Infrastructure.StoreAccesses;
+using Inventory.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -16,13 +19,13 @@ using Xunit;
 namespace Inventory.Tests.StoreAccesses;
 
 /// <summary>
-///     Nightly heal of the store access copy from Products, run directly with a substituted Products pager: the job body is
-///     what matters, Hangfire only fires it.
+///     Nightly heal of the store access copy from Products; Hangfire only fires it. The paging and versioning cases run the
+///     job with a substituted Products pager, the runs through the host page the real Products module.
 /// </summary>
 [Collection("IntegrationTestCollection")]
 public class StoreAccessReconciliationJobTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTest(factory)
 {
-    private static readonly ApplicationUserId Owner = new(DefaultIdType.CreateVersion7());
+    private static readonly ApplicationUserId Owner = new(DefaultIdType.Parse("018f2a00-0000-7000-8000-000000000008"));
 
     private IInventoryDbContext Db => Scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
 
@@ -37,7 +40,7 @@ public class StoreAccessReconciliationJobTests(IntegrationTestWebAppFactory fact
 
     private static StorePageItem Source(bool isActive, long version)
     {
-        return new StorePageItem(DefaultIdType.CreateVersion7(), Owner, isActive, version);
+        return new StorePageItem(TestIds.Next(), Owner, isActive, version);
     }
 
     /// <summary>A pager that answers the given pages one after the other, whatever cursor it is sent.</summary>
@@ -92,6 +95,34 @@ public class StoreAccessReconciliationJobTests(IntegrationTestWebAppFactory fact
         Assert.Equal(5, row.SourceVersion);
     }
 
+    [Fact]
+    public async Task RunAsync_SourceNewerThanRow_CorrectsTheOwner()
+    {
+        var source = Source(isActive: true, version: 5);
+        await SeedRowAsync(source with { OwnerId = new ApplicationUserId(TestIds.Next()) }, isActive: true, version: 3);
+        var pager = PagerReturning(new GetStoresPageResponse([source], null));
+
+        await Job(pager).RunAsync();
+
+        var row = await RowAsync(source.StoreId);
+        Assert.Equal(Owner, row.OwnerId);
+        Assert.Equal(5, row.SourceVersion);
+    }
+
+    // The second entry finds the row the first one added and has not saved yet.
+    [Fact]
+    public async Task RunAsync_SameStoreTwiceInOnePage_UpdatesTheRowTheFirstEntryAdded()
+    {
+        var first = Source(isActive: true, version: 1);
+        var pager = PagerReturning(new GetStoresPageResponse([first, first with { IsActive = false, Version = 2 }], null));
+
+        await Job(pager).RunAsync();
+
+        var row = await RowAsync(first.StoreId);
+        Assert.False(row.IsActive);
+        Assert.Equal(2, row.SourceVersion);
+    }
+
     /// <summary>
     ///     The run reads Products over several requests; an event that landed in between is newer than the page it read, and
     ///     must survive the run.
@@ -126,5 +157,54 @@ public class StoreAccessReconciliationJobTests(IntegrationTestWebAppFactory fact
             Arg.Is<GetStoresPageRequest>(r => r.AfterStoreId == second.StoreId), Arg.Any<CancellationToken>());
         Assert.False((await RowAsync(third.StoreId)).IsActive);
         Assert.True((await RowAsync(first.StoreId)).IsActive);
+    }
+
+    // As the host builds it, paging the real Products module.
+
+    private async Task<SeededProductsStore> SeedStoreInProductsAsync()
+    {
+        return await ProductsModuleData.CreateStoreAsync(StockLevelTestData.AuthedClient(Factory), JsonSerializerOptions);
+    }
+
+    private Task RunInHostAsync()
+    {
+        return ScenarioActs.SweepAsync<StoreAccessReconciliationJob>(Factory.Services, j => j.RunAsync(CancellationToken.None));
+    }
+
+    private async Task<StoreAccess> RowOfAsync(DefaultIdType storeId)
+    {
+        return await Db.StoreAccess.AsNoTracking().SingleAsync(a => a.StoreId == storeId);
+    }
+
+    [Fact]
+    public async Task RunAsync_StoreInventoryNeverHeardOf_AsksProductsAndGivesItsOwnerAccess()
+    {
+        var store = await SeedStoreInProductsAsync();
+
+        using (Act())
+        {
+            await RunInHostAsync();
+        }
+
+        var row = await RowOfAsync(store.Id);
+        Assert.Equal(new ApplicationUserId(TestAuthHandler.DefaultUserId), row.OwnerId);
+        Assert.True(row.IsActive);
+    }
+
+    [Fact]
+    public async Task RunAsync_AccessAlreadyUpToDate_AsksProductsAndWritesNothing()
+    {
+        var store = await SeedStoreInProductsAsync();
+        await RunInHostAsync();
+        var before = await RowOfAsync(store.Id);
+
+        using (Act())
+        {
+            await RunInHostAsync();
+        }
+
+        var row = await RowOfAsync(store.Id);
+        Assert.Equal(before.SourceVersion, row.SourceVersion);
+        Assert.Equal(before.IsActive, row.IsActive);
     }
 }

@@ -1,0 +1,109 @@
+{
+  "entry": "POST /v1/stock-levels/{id}/adjust",
+  "handler": "Inventory.Endpoints.StockLevels.v1.Adjust.Endpoint.AdjustStockAsync",
+  "scenarios": [
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_BelowZero_ReturnsInsufficientStockAndWritesNothing",
+      "status": 400,
+      "errorKey": "InsufficientStock",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_BeyondTheLargestQuantityAStockLevelCanHold_IsRefusedAndNothingChanges",
+      "status": 400,
+      "errorKey": "QuantityLimitExceeded",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_CrossingBelowTheThreshold_QueuesTheCrossedIntegrationEvent",
+      "status": 204,
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent",
+        "StockLevel:V1StockLowThresholdCrossedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockLowThresholdCrossedIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_RecoveringToTheThreshold_QueuesTheRecoveredIntegrationEvent",
+      "status": 204,
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent",
+        "StockLevel:V1StockLowThresholdRecoveredDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockLowThresholdRecoveredIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_StoreWithAWarehouseConnection_QueuesAPushOfItsStock",
+      "status": 204,
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockPushDueIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_UnknownStockLevel_ReturnsNotFound",
+      "status": 404,
+      "errorKey": "NotFound",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_ValidRequest_ReturnsNoContentAndRecordsTheReasonOnTheLedger",
+      "status": 204,
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_ZeroQuantityOrBlankReason_ReturnsBadRequest(quantity: 0, reason: \"Count correction\")",
+      "status": 400,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockLevels.AdjustTests.Adjust_ZeroQuantityOrBlankReason_ReturnsBadRequest(quantity: 1, reason: \"\")",
+      "status": 400,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

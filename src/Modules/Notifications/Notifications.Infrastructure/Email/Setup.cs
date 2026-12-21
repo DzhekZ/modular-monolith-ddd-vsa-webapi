@@ -24,6 +24,7 @@ internal static class Setup
         return emailOptions.Provider switch
         {
             EmailProvider.Dummy => services.AddSingleton<IEmailGateway, DummyEmailGateway>(),
+            EmailProvider.None => services.AddSingleton<IEmailGateway, NoEmailGateway>(),
             EmailProvider.Brevo => services.AddBrevo(emailOptions),
             _ => throw new ArgumentOutOfRangeException(nameof(configuration), emailOptions.Provider, "Unknown EmailProvider.")
         };
@@ -47,7 +48,7 @@ internal static class Setup
             {
                 resilience.AttemptTimeout.Timeout = TimeSpan.FromSeconds(emailOptions.AttemptTimeoutSeconds);
                 resilience.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(emailOptions.TotalRequestTimeoutSeconds);
-                resilience.Retry.MaxRetryAttempts = emailOptions.MaxRetryAttempts!.Value;
+                resilience.Retry.SetAttempts(emailOptions.MaxRetryAttempts!.Value);
             });
 
         // Transient, not singleton: a singleton would pin one typed HttpClient for the process lifetime

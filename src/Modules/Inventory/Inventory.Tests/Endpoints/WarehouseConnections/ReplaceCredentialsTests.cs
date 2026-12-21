@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Tests.Support;
 using Xunit;
@@ -18,7 +19,11 @@ public class ReplaceCredentialsTests(IntegrationTestWebAppFactory factory) : Bas
         var (connection, webhookSecret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = "replacement-credential" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = "replacement-credential" });
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var stored = await WarehouseConnectionTestData.ReloadAsync(Factory.Services, connection.Id);
@@ -31,7 +36,11 @@ public class ReplaceCredentialsTests(IntegrationTestWebAppFactory factory) : Bas
     {
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PutAsJsonAsync(RouteOf(WarehouseConnectionId.New()), new { apiCredential = "replacement-credential" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(RouteOf(new WarehouseConnectionId(TestIds.Next())), new { apiCredential = "replacement-credential" });
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -42,7 +51,11 @@ public class ReplaceCredentialsTests(IntegrationTestWebAppFactory factory) : Bas
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, deactivated: true);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = "replacement-credential" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = "replacement-credential" });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var stored = await WarehouseConnectionTestData.ReloadAsync(Factory.Services, connection.Id);
@@ -55,7 +68,11 @@ public class ReplaceCredentialsTests(IntegrationTestWebAppFactory factory) : Bas
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Factory.Services);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = string.Empty });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(RouteOf(connection.Id), new { apiCredential = string.Empty });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }

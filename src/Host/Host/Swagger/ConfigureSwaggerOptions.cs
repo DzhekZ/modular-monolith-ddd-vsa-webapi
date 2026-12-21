@@ -29,13 +29,6 @@ internal sealed class ConfigureSwaggerOptions(
                 BearerFormat = "JWT",
                 Scheme = "Bearer"
             });
-
-        options.AddSecurityRequirement(document =>
-        {
-            var schemeReference = new OpenApiSecuritySchemeReference(JwtBearerDefaults.AuthenticationScheme, document);
-
-            return new OpenApiSecurityRequirement { [schemeReference] = [] };
-        });
     }
 
     private OpenApiInfo CreateInfoForApiVersion(ApiVersionDescription description)
@@ -49,14 +42,8 @@ internal sealed class ConfigureSwaggerOptions(
             {
                 Name = openApiOptionsProvider.Value.ContactName, Email = openApiOptionsProvider.Value.ContactEmail
             },
-            License = new OpenApiLicense { Name = openApiOptionsProvider.Value.LicenseName }
+            License = LicenseOf(openApiOptionsProvider.Value)
         };
-
-        if (!string.IsNullOrEmpty(openApiOptionsProvider.Value.LicenseUrl) &&
-            Uri.TryCreate(openApiOptionsProvider.Value.LicenseUrl, UriKind.Absolute, out var uri))
-        {
-            info.License.Url = uri;
-        }
 
         if (description.IsDeprecated)
         {
@@ -64,5 +51,13 @@ internal sealed class ConfigureSwaggerOptions(
         }
 
         return info;
+    }
+
+    // The options' validator lets a name through only with a URL.
+    private static OpenApiLicense? LicenseOf(OpenApiOptions options)
+    {
+        return options.LicenseName is null
+            ? null
+            : new OpenApiLicense { Name = options.LicenseName, Url = new Uri(options.LicenseUrl!) };
     }
 }

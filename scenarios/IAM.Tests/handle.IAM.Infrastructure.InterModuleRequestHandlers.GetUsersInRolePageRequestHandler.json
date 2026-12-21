@@ -1,0 +1,16 @@
+{
+  "entry": "handle IAM.Infrastructure.InterModuleRequestHandlers.GetUsersInRolePageRequestHandler",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.InterModuleRequestHandlers.UserLookupRequestHandlerTests.GetUsersInRolePage_PageSmallerThanTheRole_ReturnsThatPageAndSaysThereIsMore",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.GetRolesContainingAsync",
+        "IKeycloakAdminClient.GetUsersInGroupsHoldingRolesAsync",
+        "IKeycloakAdminClient.GetUsersInRoleAsync"
+      ]
+    }
+  ]
+}

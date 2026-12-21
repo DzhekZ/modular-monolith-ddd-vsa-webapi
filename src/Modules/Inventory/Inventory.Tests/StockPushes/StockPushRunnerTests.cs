@@ -1,10 +1,10 @@
 using System.Net;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Common.Application.Options;
 using Common.Infrastructure.Security;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Gateway;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockLevels;
@@ -50,7 +50,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
     /// </param>
     private async Task RunAsync(
         WarehouseConnectionId connectionId, Action<InventoryOptions>? configure = null, string? hostEnvironment = null,
-        SecretProtector? protector = null)
+        SecretProtector? protector = null, Func<EventBus.IIntegrationEventOutbox, EventBus.IIntegrationEventOutbox>? outboxOf = null)
     {
         using var scope = Root.CreateScope();
         var services = scope.ServiceProvider;
@@ -60,12 +60,13 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
             : new WarehouseGatewayFactory(
                 http, protector ?? services.GetRequiredService<SecretProtector>(), TestWarehouseResilience.Pipelines(), new DummyWarehouseState(),
                 new FakeHostEnvironment(hostEnvironment ?? "Development"));
+        var outbox = services.GetRequiredService<EventBus.IIntegrationEventOutbox>();
         var runner = new StockPushRunner(
             services.GetRequiredService<IInventoryDbContext>(),
             gatewayFactory,
-            services.GetRequiredService<EventBus.IIntegrationEventOutbox>(),
+            outboxOf?.Invoke(outbox) ?? outbox,
             TestInventoryOptions.Wrapped(configure),
-            TimeProvider.System,
+            HostClock,
             NullLogger<StockPushRunner>.Instance);
 
         await runner.RunAsync(connectionId, CancellationToken.None);
@@ -90,7 +91,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
         var sweep = new StockPushSweepService(
             services.GetRequiredService<IInventoryDbContext>(),
             services.GetRequiredService<EventBus.IIntegrationEventOutbox>(),
-            TimeProvider.System,
+            HostClock,
             TestInventoryOptions.Wrapped(configure),
             NullLogger<StockPushSweepService>.Instance);
 
@@ -107,7 +108,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
 
     private async Task<HashSet<DefaultIdType>> QueuedDueEventIdsAsync()
     {
-        return (await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root)).Select(e => e.Id).ToHashSet();
+        return (await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root)).Select(e => e.Id).ToHashSet();
     }
 
     [Fact]
@@ -175,8 +176,61 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
         Assert.Equal(2, Warehouse.Requests.Count);
         Assert.Single(await StockPushTestData.DirtyItemsAsync(Root));
         var continuation = Assert.Single(
-            await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => !before.Contains(e.Id));
+            await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => !before.Contains(e.Id));
         Assert.Equal(store.Connection.Id.Value, continuation.ConnectionId);
+    }
+
+    // A continuation queued under the lease could be consumed while it is still held, find it taken and send nothing.
+    [Fact]
+    public async Task Run_LeavingAContinuation_QueuesItOnlyAfterTheLeaseIsReleased()
+    {
+        var store = await SeedDirtyStoreAsync(stockLevels: 2);
+        var connectionId = store.Connection!.Id;
+        var freeDuringTheCall = true;
+        Warehouse.Responder = _ =>
+        {
+            freeDuringTheCall = LeaseIsFree(connectionId);
+            return FakeWarehouseHandler.Json(HttpStatusCode.OK, new { confirmationReference = "wh-batch" });
+        };
+        var freeWhenQueued = new List<bool>();
+
+        await RunAsync(connectionId, o =>
+        {
+            o.StockPushBatchSize = 1;
+            o.StockPushBatchesPerMessage = 1;
+        }, outboxOf: outbox => new ObservedOutbox(outbox, () => freeWhenQueued.Add(LeaseIsFree(connectionId))));
+
+        Assert.False(freeDuringTheCall);
+        Assert.True(Assert.Single(freeWhenQueued));
+    }
+
+    /// <summary>Whether another database session can take the connection's lease now. It is given back at once.</summary>
+    private bool LeaseIsFree(WarehouseConnectionId connectionId)
+    {
+        return Task.Run(() => LeaseIsFreeAsync(connectionId)).GetAwaiter().GetResult();
+    }
+
+    private async Task<bool> LeaseIsFreeAsync(WarehouseConnectionId connectionId)
+    {
+        await using var scope = Root.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
+        await db.Database.OpenConnectionAsync();
+        var free = await StockPushLease.TryAcquireAsync(db, connectionId, CancellationToken.None);
+        if (free)
+        {
+            await StockPushLease.ReleaseAsync(db, connectionId);
+        }
+
+        return free;
+    }
+
+    private sealed class ObservedOutbox(EventBus.IIntegrationEventOutbox inner, Action onCollect) : EventBus.IIntegrationEventOutbox
+    {
+        public void Collect<TEvent>(TEvent @event) where TEvent : IntegrationEvent
+        {
+            onCollect();
+            inner.Collect(@event);
+        }
     }
 
     [Fact]
@@ -187,7 +241,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         await RunAsync(store.Connection!.Id);
 
-        Assert.All(await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => Assert.Contains(e.Id, before));
+        Assert.All(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => Assert.Contains(e.Id, before));
     }
 
     [Fact]
@@ -210,7 +264,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
         var survivor = Assert.Single(await StockPushTestData.DirtyItemsAsync(Root));
         Assert.True(survivor.MarkVersion > markBefore.MarkVersion);
         // One due event is the mid-push change's own, the other is the run asking for another pass over what it left.
-        var queuedSince = (await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root)).Where(e => !before.Contains(e.Id));
+        var queuedSince = (await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root)).Where(e => !before.Contains(e.Id));
         Assert.Equal(2, queuedSince.Count());
 
         Warehouse.Reset();
@@ -250,7 +304,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
         await using var holder = Root.CreateAsyncScope();
         var holderDb = holder.ServiceProvider.GetRequiredService<IInventoryDbContext>();
         await holderDb.Database.OpenConnectionAsync();
-        Assert.True(await StockPushLease.TryAcquireAsync(holderDb, WarehouseConnectionId.New(), CancellationToken.None));
+        Assert.True(await StockPushLease.TryAcquireAsync(holderDb, new WarehouseConnectionId(TestIds.Next()), CancellationToken.None));
 
         await RunAsync(store.Connection!.Id);
 
@@ -289,7 +343,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         Assert.Single(Warehouse.Requests);
         Assert.Equal(2, (await StockPushTestData.DirtyItemsAsync(Root)).Count);
-        Assert.All(await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => Assert.Contains(e.Id, before));
+        Assert.All(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root), e => Assert.Contains(e.Id, before));
     }
 
     [Fact]
@@ -387,7 +441,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
 
         var otherKey = new SecretProtector(Options.Create(new SecretProtectionOptions
         {
-            EncryptionKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            EncryptionKey = WarehouseSecretKeys.StrangerKey,
             PreviousEncryptionKeys = []
         }));
 
@@ -409,7 +463,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
         var store = await StockPushTestData.SeedStoreAsync(Root, stockLevels: 2, provider: WarehouseProvider.Dummy);
         foreach (var stockLevel in store.StockLevels)
         {
-            await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, DateTimeOffset.UtcNow.AddMinutes(-10));
+            await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, HostNow.AddMinutes(-10));
         }
 
         for (var run = 0; run < 5; run++)
@@ -456,7 +510,7 @@ public class StockPushRunnerTests(IntegrationTestWebAppFactory factory) : BaseIn
     private async Task<(SeededStore Store, StockLevel Poison)> SeedPoisonedStoreAsync(int stockLevels, int poisonIndex = 0)
     {
         var store = await StockPushTestData.SeedStoreAsync(Root, stockLevels);
-        var markedOn = DateTimeOffset.UtcNow.AddHours(-1);
+        var markedOn = HostNow.AddHours(-1);
         for (var i = 0; i < store.StockLevels.Count; i++)
         {
             // The poison is the oldest mark; the others follow in seeding order.

@@ -1,4 +1,6 @@
 using Common.Infrastructure.Persistence;
+using Common.Tests.OpenApi;
+using Common.Tests.Scenarios;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
@@ -14,7 +16,7 @@ namespace Common.Tests;
 
 public class IntegrationTestFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _dbContainer = new PostgreSqlBuilder(ContainerImages.Postgres)
+    private readonly PostgreSqlContainer _dbContainer = new PostgreSqlBuilder(TestImages.Postgres)
         .WithDatabase("test_db")
         .WithUsername("postgres")
         .WithPassword("postgres")
@@ -116,6 +118,13 @@ public class IntegrationTestFactory : WebApplicationFactory<Program>, IAsyncLife
         {
             services.AddSingleton<IAutoMigrateMarker>(new AutoMigrateMarker());
 
+            // Every response is checked against openapi/openapi.json, see OpenApiConformanceLog.
+            services.AddSingleton<OpenApiConformanceLog>();
+            services.AddSingleton<IStartupFilter, OpenApiConformanceStartupFilter>();
+
+            // What a marked act of a test did, see ScenarioLog.
+            ScenarioRecording.Attach(services, ConnectionString);
+
             if (UseTestAuthentication)
             {
                 services.AddAuthentication(TestAuthHandler.AuthenticationScheme)
@@ -145,6 +154,10 @@ public class IntegrationTestFactory : WebApplicationFactory<Program>, IAsyncLife
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        // Queued after the ConfigureWebHost of this factory and of every factory derived from it, so a registration a derived
+        // factory replaces is the one that gets wrapped (what the scenario recorder notes of the calls that leave the system).
+        builder.ConfigureServices(ScenarioRecording.WrapOutbound);
+
         var host = base.CreateHost(builder);
         _lifetimes.Add(host.Services.GetRequiredService<IHostApplicationLifetime>());
         return host;

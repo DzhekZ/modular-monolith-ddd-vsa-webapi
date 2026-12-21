@@ -1,13 +1,15 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Bogus;
 using Common.Domain.StronglyTypedIds;
 using Common.Tests;
+using Common.Tests.Helpers;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Products.Application.Persistence;
 using Products.Domain.ProductTemplates;
 using Products.Domain.Products;
+using Products.Domain.Products.DomainEvents.v1;
 using Products.Domain.Stores;
 using Products.Endpoints.Products.v1.Update;
 using Xunit;
@@ -17,8 +19,6 @@ namespace Products.Tests.Endpoints.Products;
 [Collection("IntegrationTestCollection")]
 public class UpdateTests : BaseIntegrationTest
 {
-    private readonly Faker _faker = new();
-
     public UpdateTests(IntegrationTestWebAppFactory factory) : base(factory)
     {
     }
@@ -30,8 +30,8 @@ public class UpdateTests : BaseIntegrationTest
         using var scope = Factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<IProductsDbContext>();
 
-        var store = Store.Create(new ApplicationUserId(Guid.NewGuid()), _faker.Company.CompanyName(), _faker.Lorem.Sentence(), _faker.Address.FullAddress());
-        var template = ProductTemplate.Create(_faker.Company.CompanyName(), _faker.Commerce.ProductName(), _faker.Commerce.Color());
+        var store = Store.Create(new ApplicationUserId(TestIds.Next()), TestData.CompanyName(), TestData.Sentence(), TestData.FullAddress());
+        var template = ProductTemplate.Create(TestData.CompanyName(), TestData.ProductName(), TestData.Color());
         var product = Product.Create(store.Id, template.Id, "Original", "OriginalDesc", 5, 50m);
         store.AddProduct(product);
         db.Stores.Add(store);
@@ -40,19 +40,25 @@ public class UpdateTests : BaseIntegrationTest
 
         var body = new Request.RequestBody
         {
-            Name = _faker.Commerce.ProductName(),
-            Quantity = _faker.Random.Int(1, 200),
-            Price = _faker.Random.Decimal(1m, 999m)
+            Name = TestData.ProductName(),
+            // Both are above the seeded 5 and 50: the scenario records which way each one moved, so a random value
+            // below the seeded one would record another event.
+            Quantity = 20,
+            Price = 75.25m
         };
 
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
 
         // Act
-        var response = await client.PutAsJsonAsync(
-            new Uri($"/v1/products/{product.Id}", UriKind.Relative),
-            body
-        );
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(
+                new Uri($"/v1/products/{product.Id}", UriKind.Relative),
+                body
+            );
+        }
 
         // Assert
         if (!response.IsSuccessStatusCode)
@@ -74,6 +80,70 @@ public class UpdateTests : BaseIntegrationTest
     }
 
     [Fact]
+    public async Task Update_WithANewDescription_ChangesOnlyTheDescriptionAndRecordsItsEvent()
+    {
+        using var scope = Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IProductsDbContext>();
+        var store = Store.Create(new ApplicationUserId(TestIds.Next()), TestData.CompanyName(), TestData.Sentence(), TestData.FullAddress());
+        var template = ProductTemplate.Create(TestData.CompanyName(), TestData.ProductName(), TestData.Color());
+        var product = Product.Create(store.Id, template.Id, "Original", "OriginalDesc", 5, 50m);
+        store.AddProduct(product);
+        db.Stores.Add(store);
+        db.ProductTemplates.Add(template);
+        await db.SaveChangesAsync();
+
+        var client = Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(
+                new Uri($"/v1/products/{product.Id}", UriKind.Relative), new Request.RequestBody { Description = "A new description" });
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        using var checkScope = Factory.Services.CreateScope();
+        var checkDb = checkScope.ServiceProvider.GetRequiredService<IProductsDbContext>();
+        var updated = await checkDb.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
+        Assert.Equal("A new description", updated.Description);
+        Assert.Equal(("Original", 5, 50m), (updated.Name, updated.Quantity, updated.Price));
+        var audited = await checkDb.AuditLog.AsNoTracking()
+            .SingleAsync(e => e.AggregateId == product.Id.Value && e.Version == updated.Version);
+        Assert.IsType<V1ProductDescriptionUpdatedDomainEvent>(audited.Event);
+    }
+
+    [Fact]
+    public async Task Update_WithALowerQuantityAndPrice_LowersBothAndRecordsTheDecreases()
+    {
+        using var scope = Factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<IProductsDbContext>();
+        var store = Store.Create(new ApplicationUserId(TestIds.Next()), TestData.CompanyName(), TestData.Sentence(), TestData.FullAddress());
+        var template = ProductTemplate.Create(TestData.CompanyName(), TestData.ProductName(), TestData.Color());
+        var product = Product.Create(store.Id, template.Id, "Original", "OriginalDesc", 5, 50m);
+        store.AddProduct(product);
+        db.Stores.Add(store);
+        db.ProductTemplates.Add(template);
+        await db.SaveChangesAsync();
+
+        var client = Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("TestScheme");
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(
+                new Uri($"/v1/products/{product.Id}", UriKind.Relative), new Request.RequestBody { Quantity = 2, Price = 30m });
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        using var checkScope = Factory.Services.CreateScope();
+        var checkDb = checkScope.ServiceProvider.GetRequiredService<IProductsDbContext>();
+        var updated = await checkDb.Products.AsNoTracking().SingleAsync(p => p.Id == product.Id);
+        Assert.Equal((2, 30m), (updated.Quantity, updated.Price));
+    }
+
+    [Fact]
     public async Task Update_WithNonExistentId_ReturnsNotFound()
     {
         // Arrange
@@ -82,10 +152,14 @@ public class UpdateTests : BaseIntegrationTest
         var body = new Request.RequestBody { Name = "New Name" };
 
         // Act
-        var response = await client.PutAsJsonAsync(
-            new Uri($"/v1/products/{ProductId.New()}", UriKind.Relative),
-            body
-        );
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(
+                new Uri($"/v1/products/{new ProductId(TestIds.Next())}", UriKind.Relative),
+                body
+            );
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -99,10 +173,14 @@ public class UpdateTests : BaseIntegrationTest
         var body = new Request.RequestBody { Name = "Name" };
 
         // Act
-        var response = await client.PutAsJsonAsync(
-            new Uri($"/v1/products/{ProductId.New()}", UriKind.Relative),
-            body
-        );
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PutAsJsonAsync(
+                new Uri($"/v1/products/{new ProductId(TestIds.Next())}", UriKind.Relative),
+                body
+            );
+        }
 
         // Assert
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);

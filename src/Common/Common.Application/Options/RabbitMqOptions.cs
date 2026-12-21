@@ -3,12 +3,14 @@ using FluentValidation;
 
 namespace Common.Application.Options;
 
+/// <summary>The broker address and credentials, prefetch and bus-level retry.</summary>
 public class RabbitMqOptions
 {
     public required string Host { get; set; }
     public required int Port { get; set; }
     public required string VirtualHost { get; set; }
     public required string Username { get; set; }
+    [SecretSetting]
     public required string Password { get; set; }
 
     // Transient consumer failures (DB blips, pool timeouts) retry with exponential backoff instead

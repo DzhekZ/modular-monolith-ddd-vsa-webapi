@@ -1,0 +1,24 @@
+{
+  "entry": "POST /v1/product-templates/",
+  "handler": "Products.Endpoints.ProductTemplates.v1.Create.Endpoint.CreateProductTemplateAsync",
+  "scenarios": [
+    {
+      "test": "Products.Tests.Endpoints.ProductTemplates.CreateTests.Create_WithValidPayload_ReturnsOkAndPersistsProductTemplate",
+      "status": 200,
+      "rows": [
+        "ProductTemplate Added: IsActive=True"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.ProductTemplates.CreateTests.Create_WithoutAuthentication_ReturnsUnauthorized",
+      "status": 401,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

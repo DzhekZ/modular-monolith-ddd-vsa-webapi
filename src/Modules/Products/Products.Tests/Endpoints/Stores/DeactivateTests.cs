@@ -1,4 +1,5 @@
 using System.Net;
+using Common.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Products.Domain.Stores;
 using Products.Domain.Stores.DomainEvents.v1;
@@ -16,7 +17,11 @@ public class DeactivateTests(IntegrationTestWebAppFactory factory) : ProductsInt
     {
         var seeded = await ProductsSeed.StoreWithProductsAsync(Db, DefaultUser, "Lamp", "Desk");
 
-        using var response = await AuthorizedClient().PostAsync(Route(seeded.Store.Id), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(seeded.Store.Id), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var events = await Db.AuditLog.AsNoTracking()
@@ -31,11 +36,15 @@ public class DeactivateTests(IntegrationTestWebAppFactory factory) : ProductsInt
     [Fact]
     public async Task Deactivate_StoreWithoutStock_RaisesThePlainEvent()
     {
-        var store = Store.Create(DefaultUser, $"Store {Guid.NewGuid():N}", "Description", "Address");
+        var store = Store.Create(DefaultUser, $"Store {TestIds.Token()}", "Description", "Address");
         Db.Stores.Add(store);
         await Db.SaveChangesAsync();
 
-        using var response = await AuthorizedClient().PostAsync(Route(store.Id), content: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().PostAsync(Route(store.Id), content: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var events = await Db.AuditLog.AsNoTracking()

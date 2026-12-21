@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Common.Application.Auth;
 using Common.Tests;
+using Common.Tests.Helpers;
+using IAM.Domain.Errors;
 using IAM.Application.Keycloak;
 using IAM.Tests.Endpoints.Users;
 using Microsoft.Extensions.DependencyInjection;
@@ -32,7 +34,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     {
         var email = IamTestClient.NewEmail();
 
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, email, firstName: "Mehmet", lastName: "Kaya");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, email, firstName: "Mehmet", lastName: "Kaya");
+        }
         var tokens = await IamTestClient.ReadTokensAsync(response);
 
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
@@ -56,7 +62,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     {
         var email = IamTestClient.NewEmail();
 
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        }
 
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
@@ -73,7 +83,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
         // normalize the incoming casing before it looks the token up.
         var token = await IamTestClient.SeedEmailVerificationTokenAsync(Factory, email, "email_verified_register");
 
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, mixedCase, emailVerificationToken: token);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, mixedCase, emailVerificationToken: token);
+        }
 
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
@@ -84,10 +98,18 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     public async Task RegisterByEmail_ThenLoginWithPasswordAndLoginToken_ReturnsTokens()
     {
         var email = IamTestClient.NewEmail();
-        using var register = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        HttpResponseMessage register;
+        using (Act())
+        {
+            register = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        }
         Assert.True(register.IsSuccessStatusCode, await register.Content.ReadAsStringAsync());
 
-        var tokens = await IamTestClient.LoginByEmailAsync(Factory, email, IamTestClient.ValidPassword);
+        TokenPair tokens;
+        using (Act())
+        {
+            tokens = await IamTestClient.LoginByEmailAsync(Factory, email, IamTestClient.ValidPassword);
+        }
 
         Assert.False(string.IsNullOrWhiteSpace(tokens.SessionId));
     }
@@ -99,7 +121,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
         var email = IamTestClient.NewEmail();
         var loginToken = await IamTestClient.SeedEmailVerificationTokenAsync(Factory, email, "email_verified_login");
 
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, email, emailVerificationToken: loginToken);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, email, emailVerificationToken: loginToken);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -111,7 +137,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
         using var first = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
         Assert.True(first.IsSuccessStatusCode, await first.Content.ReadAsStringAsync());
 
-        using var second = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
         using var doc = JsonDocument.Parse(await second.Content.ReadAsStringAsync());
@@ -121,7 +151,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     [Fact]
     public async Task RegisterByEmail_SeedStaffEmail_Returns409EmailAlreadyRegistered()
     {
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, SeedUsers.StaffEmail);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, SeedUsers.StaffEmail);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -131,7 +165,11 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     [Fact]
     public async Task RegisterByEmail_PasswordViolatesKeycloakPolicy_Returns400()
     {
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, IamTestClient.NewEmail(), password: "short");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, IamTestClient.NewEmail(), password: "short");
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -142,11 +180,100 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
         var email = IamTestClient.NewEmail();
         FaultInjectingKeycloakAdminClient.FailNextRoleAssignmentFor(email);
 
-        using var response = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        }
 
         Assert.False(response.IsSuccessStatusCode);
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
         Assert.Null(await adminClient.FindUserByEmailAsync(email, CancellationToken.None));
+    }
+
+    [Theory]
+    [InlineData("not-a-captcha-token", "NotHuman")]
+    [InlineData(FaultInjectingCaptchaService.ServiceDownToken, "CaptchaServiceUnavailable")]
+    public async Task RegisterByEmail_CaptchaNotPassed_IsRefusedAndCreatesNoUser(string captchaToken, string errorKey)
+    {
+        var email = IamTestClient.NewEmail();
+        var token = await IamTestClient.SeedEmailVerificationTokenAsync(Factory, email, "email_verified_register");
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(
+                Factory, email, emailVerificationToken: token, captchaToken: captchaToken);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(errorKey, await IamTestClient.ReadErrorKeyAsync(response));
+        Assert.Null(await FindUserAsync(email));
+    }
+
+    [Fact]
+    public async Task RegisterByEmail_ThirdWrongToken_IsRefusedAsTooManyAttemptsAndCreatesNoUser()
+    {
+        var email = IamTestClient.NewEmail();
+        await IamTestClient.SeedEmailVerificationTokenAsync(Factory, email, "email_verified_register", failedAttempts: 2);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(
+                Factory, email, emailVerificationToken: "definitely-not-a-token");
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("TooManyFailedAttempts", await IamTestClient.ReadErrorKeyAsync(response));
+        Assert.Null(await FindUserAsync(email));
+    }
+
+    [Fact]
+    public async Task RegisterByEmail_NewUserCannotBeSignedIn_Returns401AndKeepsTheUser()
+    {
+        var email = IamTestClient.NewEmail();
+        FaultInjectingKeycloakTokenClient.RefuseNext(email, IdentityErrors.InvalidCredentials);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(Factory, email);
+        }
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal("InvalidCredentials", await IamTestClient.ReadErrorKeyAsync(response));
+        Assert.NotNull(await FindUserAsync(email));
+    }
+
+    [Fact]
+    public async Task RegisterByEmail_ConcurrentSignInTakesTheDeviceFirst_RevokesThatSessionAndKeepsTheRegistrationOne()
+    {
+        var email = IamTestClient.NewEmail();
+        var deviceId = TestIds.Next();
+        var concurrentSessionId = string.Empty;
+        FaultInjectingKeycloakTokenClient.RunBeforeNextTrustedLogin(email, async tokenClient =>
+            concurrentSessionId = await ConcurrentSignIn.OnDeviceAsync(Factory, tokenClient, email, deviceId));
+        var token = await IamTestClient.SeedEmailVerificationTokenAsync(Factory, email, "email_verified_register");
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(
+                Factory, email, emailVerificationToken: token, deviceId: deviceId);
+        }
+
+        var tokens = await IamTestClient.ReadTokensAsync(response);
+        var sessions = await Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>()
+            .GetUserSessionsAsync((await FindUserAsync(email))!.Id, CancellationToken.None);
+        Assert.NotEmpty(concurrentSessionId);
+        Assert.Equal([tokens.SessionId], sessions.Select(s => s.Id));
+    }
+
+    private Task<KeycloakUser?> FindUserAsync(string email)
+    {
+        return Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>()
+            .FindUserByEmailAsync(email, CancellationToken.None);
     }
 
     [Theory]
@@ -155,9 +282,34 @@ public class EmailSchemeTests(EmailSchemeWebAppFactory factory) : BaseIntegratio
     [InlineData("Ayşe", "")]
     public async Task RegisterByEmail_InvalidNames_Returns400(string firstName, string lastName)
     {
-        using var response = await IamTestClient.RegisterByEmailRawAsync(
-            Factory, IamTestClient.NewEmail(), firstName: firstName, lastName: lastName);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(
+                Factory, IamTestClient.NewEmail(), firstName: firstName, lastName: lastName);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    /// <summary>q, w and x are Latin letters that the Turkish alphabet does not have.</summary>
+    [Theory]
+    [InlineData("Qadir", "Yılmaz", "FirstName")]
+    [InlineData("Ayşe", "Wilson", "LastName")]
+    [InlineData("Alex", "Yılmaz", "FirstName")]
+    public async Task RegisterByEmail_NameWithALetterOutsideTheTurkishAlphabet_Returns400ForThatName(
+        string firstName, string lastName, string refused)
+    {
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.RegisterByEmailRawAsync(
+                Factory, IamTestClient.NewEmail(), firstName: firstName, lastName: lastName);
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+        var fields = problem.GetProperty("errors").EnumerateObject().Select(error => error.Name);
+        Assert.Equal(refused, Assert.Single(fields), ignoreCase: true);
     }
 }

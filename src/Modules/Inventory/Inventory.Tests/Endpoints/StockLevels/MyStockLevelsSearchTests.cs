@@ -1,11 +1,14 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Domain.StronglyTypedIds;
+using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.Products;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Domain.StockLevels;
 using Inventory.Endpoints.StockLevels.v1.Search;
 using Inventory.Tests.Support;
+using Microsoft.Extensions.DependencyInjection;
 using NSubstitute;
 using Xunit;
 
@@ -18,7 +21,7 @@ namespace Inventory.Tests.Endpoints.StockLevels;
 [Collection("IntegrationTestCollection")]
 public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTest(factory)
 {
-    private static ApplicationUserId NewOwner() => new(DefaultIdType.CreateVersion7());
+    private static ApplicationUserId NewOwner() => new(TestIds.Next());
 
     public override async ValueTask InitializeAsync()
     {
@@ -38,8 +41,8 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
 
     private async Task<(StockLevel[] Mine, StockLevel[] Theirs)> SeedTwoStoresAsync(ApplicationUserId owner, ApplicationUserId otherOwner)
     {
-        var mineStore = DefaultIdType.CreateVersion7();
-        var theirStore = DefaultIdType.CreateVersion7();
+        var mineStore = TestIds.Next();
+        var theirStore = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, mineStore, owner);
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, theirStore, otherOwner);
         StockLevel[] mine =
@@ -61,7 +64,11 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
         var owner = NewOwner();
         var (mine, theirs) = await SeedTwoStoresAsync(owner, NewOwner());
 
-        var page = await GetMineAsync(owner);
+        PageResponse page;
+        using (Act())
+        {
+            page = await GetMineAsync(owner);
+        }
 
         Assert.Equal(mine.OrderBy(s => s.QuantityOnHand).Select(s => s.Id).ToArray(), page.Data.Select(r => r.Id).ToArray());
         Assert.Equal(2, page.TotalCount);
@@ -78,7 +85,11 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
             .SendAsync(Arg.Any<SearchProductsByTermRequest>(), Arg.Any<CancellationToken>())
             .Returns(new SearchProductsByTermResponse([mine[0].ProductId, .. theirs.Select(s => s.ProductId)], false));
 
-        var page = await GetMineAsync(owner, "pageNumber=1&pageSize=10&productName=widget");
+        PageResponse page;
+        using (Act())
+        {
+            page = await GetMineAsync(owner, "pageNumber=1&pageSize=10&productName=widget");
+        }
 
         var row = Assert.Single(page.Data);
         Assert.Equal(mine[0].Id, row.Id);
@@ -89,7 +100,11 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
     {
         await SeedTwoStoresAsync(NewOwner(), NewOwner());
 
-        var page = await GetMineAsync(NewOwner());
+        PageResponse page;
+        using (Act())
+        {
+            page = await GetMineAsync(NewOwner());
+        }
 
         Assert.Empty(page.Data);
         Assert.Equal(0, page.TotalCount);
@@ -100,11 +115,15 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
     public async Task GetMine_StoreThatIsNoLongerActive_DisappearsFromTheList()
     {
         var owner = NewOwner();
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner, isActive: false);
         await StockLevelTestData.SeedStockLevelOfStoreAsync(Factory.Services, storeId);
 
-        var page = await GetMineAsync(owner);
+        PageResponse page;
+        using (Act())
+        {
+            page = await GetMineAsync(owner);
+        }
 
         Assert.Empty(page.Data);
     }
@@ -113,10 +132,14 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
     public async Task GetMine_StockLevelWhoseProductIsNotProjectedYet_IsNotListed()
     {
         var owner = NewOwner();
-        await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, DefaultIdType.CreateVersion7(), owner);
+        await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, TestIds.Next(), owner);
         await StockLevelTestData.SeedStockLevelAsync(Factory.Services);
 
-        var page = await GetMineAsync(owner);
+        PageResponse page;
+        using (Act())
+        {
+            page = await GetMineAsync(owner);
+        }
 
         Assert.Empty(page.Data);
     }
@@ -126,8 +149,8 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
     {
         var owner = NewOwner();
         var otherOwner = NewOwner();
-        var mineStore = DefaultIdType.CreateVersion7();
-        var theirStore = DefaultIdType.CreateVersion7();
+        var mineStore = TestIds.Next();
+        var theirStore = TestIds.Next();
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, mineStore, owner);
         await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, theirStore, otherOwner);
         var mine = new List<StockLevel>();
@@ -157,8 +180,54 @@ public class MyStockLevelsSearchTests(IntegrationTestWebAppFactory factory) : Ba
     [Fact]
     public async Task GetMine_WithoutAuthentication_ReturnsUnauthorized()
     {
-        var response = await Factory.CreateClient().GetAsync(new Uri("/v1/stock-levels/my?pageNumber=1&pageSize=10", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().GetAsync(new Uri("/v1/stock-levels/my?pageNumber=1&pageSize=10", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task MyRoutes_FindTheCallersStoresInInventorysOwnCopy_AndAskProductsNothing()
+    {
+        var owner = NewOwner();
+        var storeId = TestIds.Next();
+        await StockLevelTestData.GrantStoreAccessAsync(Factory.Services, storeId, owner);
+        var stockLevel = await StockLevelTestData.SeedStockLevelOfStoreAsync(Factory.Services, storeId);
+        var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, stockLevel.ProductId);
+        var client = StockLevelTestData.AuthedClientOf(Factory, owner);
+        string[] routes =
+        [
+            "stock-levels/my?pageNumber=1&pageSize=10",
+            $"stock-levels/my/{stockLevel.Id}/movements?pageNumber=1&pageSize=10",
+            $"stock-levels/my/daily-totals?storeId={storeId}&from=2026-01-01&to=2026-01-02",
+            "stock-reservations/my?pageNumber=1&pageSize=10",
+            $"stock-reservations/my/{reservation.Id}",
+            "warehouse-connections/my?pageNumber=1&pageSize=10"
+        ];
+        using var requests = ModuleRequestWatch.On(Factory.Services);
+
+        foreach (var route in routes)
+        {
+            HttpResponseMessage response;
+            using (Act())
+            {
+                response = await client.GetAsync(new Uri($"/v1/{route}", UriKind.Relative));
+            }
+
+            Assert.True(response.IsSuccessStatusCode, $"{route}: {await response.Content.ReadAsStringAsync()}");
+        }
+
+        Assert.Empty(requests.Seen);
+        await factory.ProductSearchClient.DidNotReceive()
+            .SendAsync(Arg.Any<SearchProductsByTermRequest>(), Arg.Any<CancellationToken>());
+
+        // The watch does see a request that is sent, so its silence above means something.
+        await Scope.ServiceProvider
+            .GetRequiredService<IInterModuleRequestClient<GetStoresPageRequest, GetStoresPageResponse>>()
+            .SendAsync(new GetStoresPageRequest(null, 1), CancellationToken.None);
+        Assert.Equal([typeof(GetStoresPageRequest)], requests.Seen);
     }
 }

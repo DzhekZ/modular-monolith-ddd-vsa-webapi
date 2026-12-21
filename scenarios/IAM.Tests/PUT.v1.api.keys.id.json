@@ -1,0 +1,31 @@
+{
+  "entry": "PUT /v1/api-keys/{id}",
+  "handler": "IAM.Endpoints.ApiKeys.v1.Update.Endpoint.UpdateApiKeyAsync",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.Revoke_StopsTheKeyAtOnce_KeepsItListed_AndRefusesChanges",
+      "status": 409,
+      "errorKey": "ApiKeyRevoked",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakApiKeyStore.GetAsync",
+        "IKeycloakApiKeyStore.ListScopesAsync",
+        "IKeycloakApiKeyStore.UpdateAsync"
+      ]
+    },
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.Update_WithAScopeTheModeMayNotHold_IsRefusedAndKeepsTheOldScopes",
+      "status": 400,
+      "errorKey": "ApiKeyScopeNotGrantable",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakApiKeyStore.GetAsync",
+        "IKeycloakApiKeyStore.ListScopesAsync"
+      ]
+    }
+  ]
+}

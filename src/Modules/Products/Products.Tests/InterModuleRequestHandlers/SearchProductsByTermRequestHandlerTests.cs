@@ -1,8 +1,11 @@
 using Common.Application.Search;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.Products;
+using Common.Tests.Helpers;
+using Common.Tests.Scenarios;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Products.Domain.Products;
 using Products.Infrastructure.InterModuleRequestHandlers;
 using Products.Tests.Support;
 using Xunit;
@@ -13,7 +16,7 @@ namespace Products.Tests.InterModuleRequestHandlers;
 public class SearchProductsByTermRequestHandlerTests(IntegrationTestWebAppFactory factory) : ProductsIntegrationTest(factory)
 {
     // A word of its own per test: the cache lives as long as the host, so a shared term would answer from another test.
-    private static string UniqueWord() => $"zq{Guid.NewGuid():N}";
+    private static string UniqueWord() => $"zq{TestIds.Token()}";
 
     private SearchProductsByTermRequestHandler Handler(
         int cacheSeconds = 0, int maxMatchResults = 200)
@@ -33,16 +36,39 @@ public class SearchProductsByTermRequestHandlerTests(IntegrationTestWebAppFactor
         var seeded = await ProductsSeed.StoreWithProductsAsync(Db, DefaultUser, $"{word} desk lamp", "Office chair");
         var client = Scope.ServiceProvider.GetRequiredService<IInterModuleRequestClient<SearchProductsByTermRequest, SearchProductsByTermResponse>>();
 
-        var response = await client.SendAsync(new SearchProductsByTermRequest(word), CancellationToken.None);
+        SearchProductsByTermResponse response;
+        using (Act())
+        {
+            response = await client.SendAsync(new SearchProductsByTermRequest(word), CancellationToken.None);
+        }
 
         Assert.Equal([seeded.Products[0].Id.Value], response.ProductIds);
         Assert.False(response.IsTruncated);
     }
 
     [Fact]
+    public async Task HandleAsync_TermOnlyInTheDescription_ReturnsTheProduct()
+    {
+        var word = UniqueWord();
+        var seeded = await ProductsSeed.StoreWithProductsAsync(Db, DefaultUser, "Office chair");
+        var product = Product.Create(seeded.Store.Id, seeded.Template.Id, "Desk lamp", $"Shines on the {word}", 5, 10m);
+        seeded.Store.AddProduct(product);
+        await Db.SaveChangesAsync();
+
+        var response = await Handler().HandleAsync(new SearchProductsByTermRequest(word), CancellationToken.None);
+
+        Assert.Equal([product.Id.Value], response.ProductIds);
+    }
+
+    [Fact]
     public async Task HandleAsync_BlankTerm_ReturnsNothing()
     {
-        var response = await Handler().HandleAsync(new SearchProductsByTermRequest("   "), CancellationToken.None);
+        SearchProductsByTermResponse response;
+        using (Act())
+        {
+            response = await ScenarioActs.RequestHandlerAsync<SearchProductsByTermRequestHandler, SearchProductsByTermRequest, SearchProductsByTermResponse>(
+                Factory.Services, new SearchProductsByTermRequest("   "));
+        }
 
         Assert.Empty(response.ProductIds);
         Assert.False(response.IsTruncated);

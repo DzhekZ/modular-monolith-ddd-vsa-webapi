@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using Common.Application.Auth;
 using Common.Application.Extensions;
 using Common.Application.Localization.Resources;
+using Common.Application.Logging;
 using Common.Application.Options;
 using Common.Infrastructure.Extensions;
 using Common.Infrastructure.RateLimiting;
@@ -14,6 +15,9 @@ namespace Host.Middlewares;
 
 internal static class RateLimitingMiddleware
 {
+    // No user id, IP address or API key client id reads like this.
+    private const string ExemptPartitionKey = "exempt";
+
     public static IServiceCollection AddCustomRateLimiting(
         this IServiceCollection services,
         IConfiguration configuration,
@@ -48,6 +52,12 @@ internal static class RateLimitingMiddleware
     {
         return PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
         {
+            // A partition keeps the limiter its first request built, so the exempt requests have one of their own.
+            if (IsExempt(httpContext.Request.Path, rateLimitingOptions.ExemptPathPrefixes))
+            {
+                return RateLimitPartition.GetNoLimiter(ExemptPartitionKey);
+            }
+
             // Authenticated callers get their own bucket (JWT sub), anonymous traffic shares the IP's. Partitioning
             // by IP alone put every user of a server-rendered frontend (one egress IP) into a single bucket.
             // An API key that acts for a user carries that user's id but has a bucket of its own: a busy agent must not
@@ -55,11 +65,6 @@ internal static class RateLimitingMiddleware
             var partitionKey = httpContext.User.ApiKeyId() is { } keyId
                 ? ApiKeyClients.ClientIdPrefix + keyId
                 : httpContext.GetUserIdOrIpAddress();
-
-            if (IsExempt(httpContext.Request.Path, rateLimitingOptions.ExemptPathPrefixes))
-            {
-                return RateLimitPartition.GetNoLimiter(partitionKey);
-            }
 
             var globalRateLimiting = rateLimitingOptions.Global ??
                                       throw new InvalidOperationException("Global rate limiting is null.");
@@ -108,7 +113,7 @@ internal static class RateLimitingMiddleware
 
             problemDetails.AddErrorKey(nameof(HttpStatusCode.TooManyRequests));
             problemDetails.AddErrors(parameterName: null, []);
-            problemDetails.Extensions.TryAdd("traceId", httpContext.TraceIdentifier);
+            problemDetails.Extensions.TryAdd("traceId", RequestTraceId.Of(httpContext));
             problemDetails.Extensions.TryAdd("environment", env.EnvironmentName);
 
             httpContext.Response.StatusCode = (int)HttpStatusCode.TooManyRequests;

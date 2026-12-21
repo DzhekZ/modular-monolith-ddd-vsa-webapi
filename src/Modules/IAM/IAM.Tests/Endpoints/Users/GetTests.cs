@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Xunit;
 
 namespace IAM.Tests.Endpoints.Users;
@@ -18,8 +19,12 @@ public class GetTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTes
         var target = await IamTestClient.LoginByPhoneAsync(Factory, SeedUsers.BasicPhone);
         var staff = await IamTestClient.LoginByEmailAsync(Factory, SeedUsers.StaffEmail, SeedUsers.StaffPassword);
 
-        var user = await IamTestClient.Authorized(Factory, staff)
-            .GetFromJsonAsync<UserResponse>(new Uri($"/users/{target.Subject}", UriKind.Relative));
+        UserResponse? user;
+        using (Act())
+        {
+            user = await IamTestClient.Authorized(Factory, staff)
+                .GetFromJsonAsync<UserResponse>(new Uri($"/users/{target.Subject}", UriKind.Relative));
+        }
 
         Assert.NotNull(user);
         Assert.Equal(target.Subject, user.Id.ToString());
@@ -33,8 +38,12 @@ public class GetTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTes
     {
         var basic = await IamTestClient.LoginByPhoneAsync(Factory, SeedUsers.BasicPhone);
 
-        using var response = await IamTestClient.Authorized(Factory, basic)
-            .GetAsync(new Uri($"/users/{basic.Subject}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.Authorized(Factory, basic)
+                .GetAsync(new Uri($"/users/{basic.Subject}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
     }
@@ -44,8 +53,12 @@ public class GetTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTes
     {
         var staff = await IamTestClient.LoginByEmailAsync(Factory, SeedUsers.StaffEmail, SeedUsers.StaffPassword);
 
-        using var response = await IamTestClient.Authorized(Factory, staff)
-            .GetAsync(new Uri($"/users/{Guid.NewGuid()}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await IamTestClient.Authorized(Factory, staff)
+                .GetAsync(new Uri($"/users/{TestIds.Next()}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }

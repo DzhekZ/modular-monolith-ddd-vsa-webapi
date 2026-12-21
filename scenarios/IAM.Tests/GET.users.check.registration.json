@@ -1,0 +1,26 @@
+{
+  "entry": "GET /users/check-registration",
+  "handler": "IAM.Endpoints.Users.VersionNeutral.CheckRegistration.Endpoint.IsRegisteredAsync",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.Endpoints.Users.CheckRegistrationTests.CheckRegistration_RegisteredPhone_ReturnsTrue",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.FindUserByUsernameAsync"
+      ]
+    },
+    {
+      "test": "IAM.Tests.Endpoints.Users.CheckRegistrationTests.CheckRegistration_UnknownPhone_ReturnsFalse",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.FindUserByUsernameAsync"
+      ]
+    }
+  ]
+}

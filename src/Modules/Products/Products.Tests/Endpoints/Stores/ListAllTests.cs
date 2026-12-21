@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Common.Application.Pagination;
 using Common.Domain.StronglyTypedIds;
+using Common.Tests.Helpers;
 using Products.Domain.Stores;
 using Products.Tests.Support;
 using Xunit;
@@ -17,7 +18,7 @@ public class ListAllTests(IntegrationTestWebAppFactory factory) : ProductsIntegr
 {
     private async Task<Store> SeedAsync(StoreStatus status)
     {
-        var store = Store.Apply(new ApplicationUserId(Guid.NewGuid()), $"Store {Guid.NewGuid():N}", "Description", "Address");
+        var store = Store.Apply(new ApplicationUserId(TestIds.Next()), $"Store {TestIds.Token()}", "Description", "Address");
 
         // Walk the status through the aggregate, the only place that changes it.
         if (status is StoreStatus.Active or StoreStatus.Suspended or StoreStatus.Inactive)
@@ -63,7 +64,11 @@ public class ListAllTests(IntegrationTestWebAppFactory factory) : ProductsIntegr
             await SeedAsync(other);
         }
 
-        var page = await ListAsync($"&Status={status}");
+        PaginationResponse<ListAllResponse> page;
+        using (Act())
+        {
+            page = await ListAsync($"&Status={status}");
+        }
 
         var listed = Assert.Single(page.Data);
         Assert.Equal(expected.Id, listed.Id);
@@ -79,7 +84,11 @@ public class ListAllTests(IntegrationTestWebAppFactory factory) : ProductsIntegr
         var third = await SeedAsync(StoreStatus.Inactive);
         var fourth = await SeedAsync(StoreStatus.Active);
 
-        var page = await ListAsync(string.Empty);
+        PaginationResponse<ListAllResponse> page;
+        using (Act())
+        {
+            page = await ListAsync(string.Empty);
+        }
 
         Assert.Equal([fourth.Id, third.Id, second.Id, first.Id], page.Data.Select(s => s.Id));
         Assert.Equal(
@@ -117,8 +126,12 @@ public class ListAllTests(IntegrationTestWebAppFactory factory) : ProductsIntegr
     [Fact]
     public async Task ListAll_UnknownStatus_ReturnsBadRequest()
     {
-        using var response = await AuthorizedClient().GetAsync(
-            new Uri("/v1/stores/administration?PageNumber=1&PageSize=10&Status=99", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(
+                new Uri("/v1/stores/administration?PageNumber=1&PageSize=10&Status=99", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -126,8 +139,12 @@ public class ListAllTests(IntegrationTestWebAppFactory factory) : ProductsIntegr
     [Fact]
     public async Task ListAll_WithoutAuthentication_ReturnsUnauthorized()
     {
-        using var response = await Factory.CreateClient().GetAsync(
-            new Uri("/v1/stores/administration?PageNumber=1&PageSize=10", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().GetAsync(
+                new Uri("/v1/stores/administration?PageNumber=1&PageSize=10", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

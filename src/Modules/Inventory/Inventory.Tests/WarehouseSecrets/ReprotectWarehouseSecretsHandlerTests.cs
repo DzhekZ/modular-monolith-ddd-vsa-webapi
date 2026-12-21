@@ -3,6 +3,7 @@ using Common.Application.Persistence.Inbox;
 using Common.Infrastructure.Security;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Domain.WarehouseConnections.DomainEvents.v1;
@@ -53,7 +54,14 @@ public class ReprotectWarehouseSecretsHandlerTests(IntegrationTestWebAppFactory 
             services.GetRequiredService<IInboxStore<IInventoryDbContext>>(),
             _logger);
 
-        await ConsumerHarness.DeliverAsync(handler, new WarehouseSecretsReprotectRequestedIntegrationEvent(connectionIds));
+        await ConsumerHarness.DeliverToAsync(handler, new WarehouseSecretsReprotectRequestedIntegrationEvent(connectionIds));
+    }
+
+    // As the host builds it: its keys are the ones after the rotation, see IntegrationTestWebAppFactory.
+    private Task DeliverThroughHostAsync(WarehouseConnection connection)
+    {
+        return ConsumerHarness.DeliverAsync<ReprotectWarehouseSecretsHandler, WarehouseSecretsReprotectRequestedIntegrationEvent>(
+            Root, new WarehouseSecretsReprotectRequestedIntegrationEvent([connection.Id.Value]));
     }
 
     private Task<WarehouseConnection> SeedAsync(SecretProtector apiCredentialKey, SecretProtector webhookSecretKey, bool deactivated = false)
@@ -80,7 +88,10 @@ public class ReprotectWarehouseSecretsHandlerTests(IntegrationTestWebAppFactory 
     {
         var connection = await SeedAsync(Keys.Before, Keys.Before);
 
-        await DeliverAsync(null, connection);
+        using (Act())
+        {
+            await DeliverThroughHostAsync(connection);
+        }
 
         var stored = await ReloadAsync(connection);
         Assert.False(Keys.Rotating.NeedsReprotect(stored.EncryptedApiCredential));
@@ -98,7 +109,10 @@ public class ReprotectWarehouseSecretsHandlerTests(IntegrationTestWebAppFactory 
         var connection = await SeedAsync(Keys.Rotating, Keys.Rotating);
         var before = await ReloadAsync(connection);
 
-        await DeliverAsync(null, connection);
+        using (Act())
+        {
+            await DeliverThroughHostAsync(connection);
+        }
 
         var after = await ReloadAsync(connection);
         Assert.Equal(before.EncryptedApiCredential, after.EncryptedApiCredential);
@@ -221,7 +235,7 @@ public class ReprotectWarehouseSecretsHandlerTests(IntegrationTestWebAppFactory 
     [Fact]
     public async Task Consume_UnknownConnection_IsIgnored()
     {
-        await DeliverAsync(null, [DefaultIdType.CreateVersion7()]);
+        await DeliverAsync(null, [TestIds.Next()]);
 
         Assert.DoesNotContain(_logger.Entries, e => e.Level >= LogLevel.Warning);
     }

@@ -1,8 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
-using Bogus;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Xunit;
 
 namespace IAM.Tests.Endpoints.Otp;
@@ -11,19 +11,15 @@ namespace IAM.Tests.Endpoints.Otp;
 public class VerifyEmailTests : BaseIntegrationTest
 {
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
-    private readonly Faker _faker = new();
-
     public VerifyEmailTests(IntegrationTestWebAppFactory factory) : base(factory)
     {
     }
 
     private sealed record VerifyResponseDto(bool IsRegistered, string EmailVerificationToken);
 
-    // Bogus's Internet.Email() is not guaranteed lowercase; the endpoint normalizes (trim + lowercase)
-    // before touching the cache, so tests that seed the cache directly must match that exactly.
-#pragma warning disable CA1308
-    private string NewEmail() => _faker.Internet.Email().Trim().ToLowerInvariant();
-#pragma warning restore CA1308
+    // The endpoint normalizes (trim + lowercase) before touching the cache, so tests that seed the cache
+    // directly must match that exactly: TestData.Email() is already trimmed and lowercase.
+    private static string NewEmail() => TestData.Email();
 
     [Fact]
     public async Task VerifyEmailOtp_CorrectCodeAndUnknownEmail_ReturnsIsRegisteredFalseWithToken()
@@ -32,8 +28,12 @@ public class VerifyEmailTests : BaseIntegrationTest
         await IamTestClient.SeedOtpAsync(Factory, email, "email_verification");
 
         var client = Factory.CreateClient();
-        var response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
-            new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = InProcessSendOtpClient.DummyOtp });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+                new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = IamTestClient.DummyOtp });
+        }
 
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Status: {response.StatusCode}. Body: {body}");
@@ -48,12 +48,16 @@ public class VerifyEmailTests : BaseIntegrationTest
         await IamTestClient.SeedOtpAsync(Factory, SeedUsers.StaffEmail, "email_verification");
 
         var client = Factory.CreateClient();
-        var response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
-            new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request
-            {
-                Email = SeedUsers.StaffEmail,
-                Otp = InProcessSendOtpClient.DummyOtp
-            });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+                new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request
+                {
+                    Email = SeedUsers.StaffEmail,
+                    Otp = IamTestClient.DummyOtp
+                });
+        }
 
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Status: {response.StatusCode}. Body: {body}");
@@ -72,8 +76,12 @@ public class VerifyEmailTests : BaseIntegrationTest
         await IamTestClient.SeedOtpAsync(Factory, normalized, "email_verification");
 
         var client = Factory.CreateClient();
-        var response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
-            new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = mixedCase, Otp = InProcessSendOtpClient.DummyOtp });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+                new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = mixedCase, Otp = IamTestClient.DummyOtp });
+        }
 
         var body = await response.Content.ReadAsStringAsync();
         Assert.True(response.IsSuccessStatusCode, $"Status: {response.StatusCode}. Body: {body}");
@@ -88,8 +96,12 @@ public class VerifyEmailTests : BaseIntegrationTest
         await IamTestClient.SeedOtpAsync(Factory, email, "email_verification");
 
         var client = Factory.CreateClient();
-        var response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
-            new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = "000000" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+                new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = "000000" });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -102,14 +114,39 @@ public class VerifyEmailTests : BaseIntegrationTest
         var request = new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request
         {
             Email = email,
-            Otp = InProcessSendOtpClient.DummyOtp
+            Otp = IamTestClient.DummyOtp
         };
 
         var client = Factory.CreateClient();
         using var first = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative), request);
         Assert.True(first.IsSuccessStatusCode);
 
-        using var second = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative), request);
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative), request);
+        }
         Assert.Equal(HttpStatusCode.BadRequest, second.StatusCode);
+    }
+
+    [Fact]
+    public async Task VerifyEmailOtp_ThirdWrongCode_IsRefusedAsTooManyAttemptsAndBurnsTheCode()
+    {
+        var email = NewEmail();
+        await IamTestClient.SeedOtpAsync(Factory, email, "email_verification", failedAttempts: 2);
+        var client = Factory.CreateClient();
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+                new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = "000000" });
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("TooManyFailedAttempts", await IamTestClient.ReadErrorKeyAsync(response));
+        using var rightCode = await client.PostAsJsonAsync(new Uri("/otp/email/verify", UriKind.Relative),
+            new IAM.Endpoints.Otp.VersionNeutral.VerifyEmail.Request { Email = email, Otp = IamTestClient.DummyOtp });
+        Assert.Equal(HttpStatusCode.BadRequest, rightCode.StatusCode);
     }
 }

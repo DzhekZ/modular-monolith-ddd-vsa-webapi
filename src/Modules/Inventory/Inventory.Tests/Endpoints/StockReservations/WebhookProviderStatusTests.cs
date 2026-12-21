@@ -1,5 +1,6 @@
 using System.Net;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.StockReservations.DomainEvents.v1;
@@ -23,7 +24,7 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
 
     private async Task<Scenario> SeedAsync()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         var (connection, secret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId);
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId);
@@ -51,7 +52,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "released");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "released");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -65,7 +70,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "partially_picked");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "partially_picked");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -81,8 +90,12 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(
-            scenario, "delivery-1", providerReference: null, status: new string('w', ReservationConstants.ProviderStatusMaxLength * 3));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(
+                scenario, "delivery-1", providerReference: null, status: new string('w', ReservationConstants.ProviderStatusMaxLength * 3));
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var recorded = Assert.Single(await RecordedEventsAsync<V1StockReservationProviderStatusUnrecognizedDomainEvent>(scenario.Reservation.Id));
@@ -99,7 +112,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
         var scenario = await SeedAsync();
         var body = $$"""{"reservationId":"{{scenario.Reservation.Id.Value}}","deliveryId":"delivery-1","status":{{rawJsonValue}}}""";
 
-        var response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -116,7 +133,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
         var note = new string('x', 2000);
         var body = $$$"""{"reservationId":"{{{scenario.Reservation.Id.Value}}}","deliveryId":"delivery-1","status":{"note":"{{{note}}}"}}""";
 
-        var response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var recorded = Assert.Single(await RecordedEventsAsync<V1StockReservationProviderStatusUnrecognizedDomainEvent>(scenario.Reservation.Id));
@@ -129,7 +150,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
         var scenario = await SeedAsync();
         var body = $$"""{"reservationId":"{{scenario.Reservation.Id.Value}}","deliveryId":"delivery-1","providerReference":"provider-ref-1","status":null}""";
 
-        var response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await WarehouseWebhookSender.PostRawAsync(Factory.CreateClient(), scenario.Connection.Id, scenario.Secret, body);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -142,7 +167,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
         var scenario = await SeedAsync();
         await PostAsync(scenario, "delivery-1", providerReference: null, status: "partially_picked");
 
-        var response = await PostAsync(scenario, "delivery-2", providerReference: "provider-ref-1", status: "confirmed");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-2", providerReference: "provider-ref-1", status: "confirmed");
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -158,7 +187,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "confirmed");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", providerReference: null, status: "confirmed");
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -171,7 +204,11 @@ public class WebhookProviderStatusTests(IntegrationTestWebAppFactory factory) : 
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", providerReference: "provider-ref-1", status: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", providerReference: "provider-ref-1", status: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);

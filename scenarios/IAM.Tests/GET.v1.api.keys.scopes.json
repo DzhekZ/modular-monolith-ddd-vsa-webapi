@@ -1,0 +1,16 @@
+{
+  "entry": "GET /v1/api-keys/scopes",
+  "handler": "IAM.Endpoints.ApiKeys.v1.ListScopes.Endpoint.ListApiKeyScopesAsync",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.ScopeCatalog_ListsTheGrantableScopesThatOpenAnEndpoint",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakApiKeyStore.ListScopesAsync"
+      ]
+    }
+  ]
+}

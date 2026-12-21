@@ -1,12 +1,16 @@
 using Common.Application.Persistence.Inbox;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
+using Common.Tests.Scenarios;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockLevels;
+using Inventory.Domain.StockLevels.Errors;
 using Inventory.Infrastructure.IntegrationEventHandlers;
 using Inventory.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace Inventory.Tests.IntegrationEventHandlers;
@@ -24,7 +28,7 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
     private static StockReservationCommittedIntegrationEvent Committed(
         DefaultIdType productId, int quantity, DefaultIdType? reservationId = null)
     {
-        return new StockReservationCommittedIntegrationEvent(reservationId ?? DefaultIdType.CreateVersion7(), productId, quantity);
+        return new StockReservationCommittedIntegrationEvent(reservationId ?? TestIds.Next(), productId, quantity);
     }
 
     private Task DeliverAsync(StockReservationCommittedIntegrationEvent @event)
@@ -46,7 +50,10 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 10);
         var @event = Committed(stockLevel.ProductId, 4);
 
-        await DeliverAsync(@event);
+        using (Act())
+        {
+            await DeliverAsync(@event);
+        }
 
         Assert.Equal(6, (await StockLevelTestData.ReloadStockLevelAsync(Root, stockLevel.Id)).QuantityOnHand);
         var movement = Assert.Single(await StockLevelTestData.LedgerOfAsync(Root, stockLevel.Id));
@@ -65,7 +72,10 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
 
         await DeliverAsync(@event);
         await ConsumerHarness.ForgetAsync<DeductStockOnReservationCommittedHandler>(Root, @event);
-        await DeliverAsync(@event);
+        using (Act())
+        {
+            await DeliverAsync(@event);
+        }
 
         Assert.Equal(6, (await StockLevelTestData.ReloadStockLevelAsync(Root, stockLevel.Id)).QuantityOnHand);
         Assert.Single(await StockLevelTestData.LedgerOfAsync(Root, stockLevel.Id));
@@ -77,10 +87,13 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
     public async Task Deduct_SameReservationUnderTwoMessageIds_DeductsOnce()
     {
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 10);
-        var reservationId = DefaultIdType.CreateVersion7();
+        var reservationId = TestIds.Next();
 
         await DeliverAsync(Committed(stockLevel.ProductId, 4, reservationId));
-        await DeliverAsync(Committed(stockLevel.ProductId, 4, reservationId));
+        using (Act())
+        {
+            await DeliverAsync(Committed(stockLevel.ProductId, 4, reservationId));
+        }
 
         Assert.Equal(6, (await StockLevelTestData.ReloadStockLevelAsync(Root, stockLevel.Id)).QuantityOnHand);
         Assert.Single(await StockLevelTestData.LedgerOfAsync(Root, stockLevel.Id));
@@ -117,9 +130,12 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
     [Fact]
     public async Task Deduct_NoStockLevelForTheProduct_IsAcknowledgedWithoutEffect()
     {
-        var @event = Committed(DefaultIdType.CreateVersion7(), 4);
+        var @event = Committed(TestIds.Next(), 4);
 
-        await DeliverAsync(@event);
+        using (Act())
+        {
+            await DeliverAsync(@event);
+        }
 
         Assert.True(await InboxRowExistsAsync(@event));
     }
@@ -130,7 +146,10 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 3);
         var @event = Committed(stockLevel.ProductId, 4);
 
-        await DeliverAsync(@event);
+        using (Act())
+        {
+            await DeliverAsync(@event);
+        }
 
         Assert.Equal(3, (await StockLevelTestData.ReloadStockLevelAsync(Root, stockLevel.Id)).QuantityOnHand);
         Assert.Empty(await StockLevelTestData.LedgerOfAsync(Root, stockLevel.Id));
@@ -142,10 +161,65 @@ public class DeductStockOnReservationCommittedTests(IntegrationTestWebAppFactory
     {
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 10, lowStockThreshold: 5);
 
-        await DeliverAsync(Committed(stockLevel.ProductId, 6));
+        using (Act())
+        {
+            await DeliverAsync(Committed(stockLevel.ProductId, 6));
+        }
 
-        var queued = await StockLevelTestData.QueuedEventsAsync<StockLowThresholdCrossedIntegrationEvent>(Root);
+        var queued = await OutboxQueue.QueuedEventsAsync<StockLowThresholdCrossedIntegrationEvent>(Root);
         var crossed = Assert.Single(queued, e => e.ProductId == stockLevel.ProductId);
         Assert.Equal(4, crossed.QuantityOnHand);
+    }
+
+    [Fact]
+    public async Task Deduct_StoreWithAWarehouseConnection_QueuesAPushOfItsStock()
+    {
+        var store = await StockPushTestData.SeedStoreAsync(Root);
+
+        using (Act())
+        {
+            await DeliverAsync(Committed(store.StockLevels.Single().ProductId, 4));
+        }
+
+        var due = Assert.Single(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
+        Assert.Equal(store.Connection!.Id.Value, due.ConnectionId);
+    }
+
+    [Fact]
+    public async Task Deduct_EventCarryingNoQuantity_IsAcknowledgedWithoutEffect()
+    {
+        var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 10);
+        var @event = Committed(stockLevel.ProductId, 0);
+
+        using (Act())
+        {
+            await DeliverAsync(@event);
+        }
+
+        Assert.Equal(10, (await StockLevelTestData.ReloadStockLevelAsync(Root, stockLevel.Id)).QuantityOnHand);
+        Assert.Empty(await StockLevelTestData.LedgerOfAsync(Root, stockLevel.Id));
+        Assert.True(await InboxRowExistsAsync(@event));
+    }
+
+    [Fact]
+    public async Task Deduct_ReservationThatCannotBeDeducted_IsLoggedWithItsReasonAndAcknowledged()
+    {
+        var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Root, quantityOnHand: 3);
+        var @event = Committed(stockLevel.ProductId, 4);
+        var logger = new CapturingLogger<DeductStockOnReservationCommittedHandler>();
+        await using var scope = Root.CreateAsyncScope();
+        var handler = ActivatorUtilities.CreateInstance<DeductStockOnReservationCommittedHandler>(scope.ServiceProvider, logger);
+
+        using (Act())
+        {
+            ScenarioActs.Consumer(Root, typeof(DeductStockOnReservationCommittedHandler));
+            await ConsumerHarness.DeliverToAsync(handler, @event);
+        }
+
+        var warning = Assert.Single(logger.Entries, e => e.Level == LogLevel.Warning);
+        Assert.Contains("was not deducted", warning.Message, StringComparison.Ordinal);
+        Assert.Contains(@event.ReservationId.ToString(), warning.Message, StringComparison.Ordinal);
+        Assert.Contains(StockLevelErrors.InsufficientStock.Key, warning.Message, StringComparison.Ordinal);
+        Assert.True(await InboxRowExistsAsync(@event));
     }
 }

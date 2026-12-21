@@ -2,6 +2,7 @@ using Common.Application.Options;
 using Common.Application.Persistence.Inbox;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Infrastructure.StockPushes;
 using Inventory.Tests.Support;
@@ -41,7 +42,7 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         var handler = new MarkStoreStockForPushHandler(
             services.GetRequiredService<IInventoryDbContext>(),
             services.GetRequiredService<EventBus.IIntegrationEventOutbox>(),
-            TimeProvider.System,
+            HostClock,
             TestInventoryOptions.Wrapped(configure),
             services.GetRequiredService<IFusionCache>(),
             services.GetRequiredService<IOptions<CachingOptions>>(),
@@ -54,6 +55,11 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         await handler.Consume(context);
     }
 
+    private Task ConsumeAsync(StockPushInitialMarkRequestedIntegrationEvent @event)
+    {
+        return ConsumerHarness.DeliverAsync<MarkStoreStockForPushHandler, StockPushInitialMarkRequestedIntegrationEvent>(Root, @event);
+    }
+
     [Fact]
     public async Task CreatingAConnection_ForAStoreWithStock_QueuesTheRequestForAFirstFullPush()
     {
@@ -61,7 +67,7 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
 
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId);
 
-        var requested = Assert.Single(await StockLevelTestData.QueuedEventsAsync<StockPushInitialMarkRequestedIntegrationEvent>(Root));
+        var requested = Assert.Single(await OutboxQueue.QueuedEventsAsync<StockPushInitialMarkRequestedIntegrationEvent>(Root));
         Assert.Equal(connection.Id.Value, requested.ConnectionId);
         Assert.Empty(await StockPushTestData.DirtyItemsAsync(Root));
     }
@@ -73,13 +79,16 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         var other = await StockPushTestData.SeedStoreAsync(Root, stockLevels: 2, withConnection: false);
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId);
 
-        await DeliverAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        using (Act())
+        {
+            await ConsumeAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        }
 
         var marks = await StockPushTestData.DirtyItemsAsync(Root);
         Assert.Equal(store.StockLevels.Select(s => s.Id.Value).Order(), marks.Select(m => m.StockLevelId.Value).Order());
         Assert.All(marks, mark => Assert.Equal(store.StoreId, mark.StoreId));
         Assert.DoesNotContain(marks, mark => other.StockLevels.Any(s => s.Id == mark.StockLevelId));
-        var due = Assert.Single(await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
+        var due = Assert.Single(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
         Assert.Equal(connection.Id.Value, due.ConnectionId);
     }
 
@@ -110,7 +119,7 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
     {
         var store = await SeedStoreWithoutConnectionAsync(stockLevels: 1);
         var stockLevel = store.StockLevels.Single();
-        await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, DateTimeOffset.UtcNow.AddHours(-1));
+        await StockPushTestData.MarkAsync(Root, stockLevel, store.StoreId, HostNow.AddHours(-1));
         var before = Assert.Single(await StockPushTestData.DirtyItemsAsync(Root));
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId);
 
@@ -127,10 +136,13 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         var store = await SeedStoreWithoutConnectionAsync(stockLevels: 2);
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId, deactivated: true);
 
-        await DeliverAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        using (Act())
+        {
+            await ConsumeAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        }
 
         Assert.Empty(await StockPushTestData.DirtyItemsAsync(Root));
-        Assert.Empty(await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
+        Assert.Empty(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
     }
 
     [Fact]
@@ -138,7 +150,7 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
     {
         await SeedStoreWithoutConnectionAsync(stockLevels: 1);
 
-        await DeliverAsync(new StockPushInitialMarkRequestedIntegrationEvent(DefaultIdType.CreateVersion7()));
+        await DeliverAsync(new StockPushInitialMarkRequestedIntegrationEvent(TestIds.Next()));
 
         Assert.Empty(await StockPushTestData.DirtyItemsAsync(Root));
     }
@@ -149,10 +161,13 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         var store = await SeedStoreWithoutConnectionAsync(stockLevels: 0);
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Root, store.StoreId);
 
-        await DeliverAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        using (Act())
+        {
+            await ConsumeAsync(new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value));
+        }
 
         Assert.Empty(await StockPushTestData.DirtyItemsAsync(Root));
-        Assert.Empty(await StockLevelTestData.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
+        Assert.Empty(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Root));
     }
 
     /// <summary>The consumer is picked up by the Host's assembly scan; this is the check that a rename or a moved namespace does not silently drop its queue.</summary>
@@ -172,7 +187,10 @@ public class InitialStockPushTests(IntegrationTestWebAppFactory factory) : BaseI
         var request = new StockPushInitialMarkRequestedIntegrationEvent(connection.Id.Value);
 
         await ConsumerHarness.DeliverAsync<MarkStoreStockForPushHandler, StockPushInitialMarkRequestedIntegrationEvent>(Root, request);
-        await ConsumerHarness.DeliverAsync<MarkStoreStockForPushHandler, StockPushInitialMarkRequestedIntegrationEvent>(Root, request);
+        using (Act())
+        {
+            await ConsumerHarness.DeliverAsync<MarkStoreStockForPushHandler, StockPushInitialMarkRequestedIntegrationEvent>(Root, request);
+        }
 
         Assert.Equal(3, (await StockPushTestData.DirtyItemsAsync(Root)).Count);
     }

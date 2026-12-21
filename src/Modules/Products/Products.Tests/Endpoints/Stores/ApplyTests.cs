@@ -8,6 +8,7 @@ using Common.Domain.StronglyTypedIds;
 using Common.Infrastructure.Security;
 using Common.InterModuleRequests.IAM;
 using Common.InterModuleRequests.Notifications;
+using Common.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -29,7 +30,7 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     {
         Email = "  Ada.Lovelace@Example.COM ",
         EmailVerificationToken = "verification-token",
-        PhoneNumber = "905" + string.Concat(Guid.NewGuid().ToByteArray()[..9].Select(b => (char)('0' + (b % 10)))),
+        PhoneNumber = "905" + string.Concat(TestIds.Next().ToByteArray()[..9].Select(b => (char)('0' + (b % 10)))),
         Password = "A-Valid-Password-1",
         FirstName = "Ada",
         LastName = "Lovelace",
@@ -52,11 +53,15 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     [Fact]
     public async Task Apply_ValidRequest_ProvisionsTheOwnerAndSavesAPendingStore()
     {
-        var ownerId = new ApplicationUserId(Guid.NewGuid());
+        var ownerId = new ApplicationUserId(TestIds.Next());
         ProvisioningReturns(new ProvisionUserResponse(ownerId, ProvisionUserFailureReason.None));
         var request = ValidRequest();
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<Response>(JsonSerializerOptions);
@@ -81,7 +86,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     {
         var request = ValidRequest();
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await VerifyEmailOtpClient.Received(1).SendAsync(
@@ -100,7 +109,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
         VerifyEmailOtpClient.SendAsync(Arg.Any<VerifyEmailOtpRequest>(), Arg.Any<CancellationToken>())
             .Returns(new VerifyEmailOtpResponse(reason));
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(expectedKey, await ErrorKeyAsync(response));
@@ -119,7 +132,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
             .Returns(new VerifyEmailOtpResponse(OtpVerificationFailureReason.None));
         var request = ValidRequest();
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("EmailAlreadyRegistered", await ErrorKeyAsync(response));
@@ -138,7 +155,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
         VerifyEmailOtpClient.SendAsync(Arg.Any<VerifyEmailOtpRequest>(), Arg.Any<CancellationToken>())
             .Returns(new VerifyEmailOtpResponse(OtpVerificationFailureReason.TooManyAttempts));
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("TooManyEmailVerificationAttempts", await ErrorKeyAsync(response));
@@ -151,7 +172,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
         VerifyEmailOtpClient.SendAsync(Arg.Any<VerifyEmailOtpRequest>(), Arg.Any<CancellationToken>())
             .Returns(new VerifyEmailOtpResponse(OtpVerificationFailureReason.InvalidOtp));
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("InvalidEmailVerificationToken", await ErrorKeyAsync(response));
@@ -163,7 +188,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     {
         var request = ValidRequest() with { EmailVerificationToken = "" };
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         await VerifyEmailOtpClient.DidNotReceiveWithAnyArgs().SendAsync(default!, default);
@@ -173,10 +202,14 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     [Fact]
     public async Task Apply_ValidRequest_SendsThePasswordEncryptedAndNeverInClear()
     {
-        ProvisioningReturns(new ProvisionUserResponse(new ApplicationUserId(Guid.NewGuid()), ProvisionUserFailureReason.None));
+        ProvisioningReturns(new ProvisionUserResponse(new ApplicationUserId(TestIds.Next()), ProvisionUserFailureReason.None));
         var request = ValidRequest();
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var sent = ProvisionUserClient.ReceivedCalls().SelectMany(call => call.GetArguments()).OfType<ProvisionUserRequest>().Single();
@@ -195,7 +228,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     {
         ProvisioningReturns(new ProvisionUserResponse(UserId: null, reason, RejectionMessage: "Password too weak."));
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        }
 
         Assert.Equal(expectedStatus, response.StatusCode);
         Assert.Equal(expectedKey, await ErrorKeyAsync(response));
@@ -207,12 +244,16 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     public async Task Apply_WhenTheSaveReturnsAConflict_DeletesTheJustCreatedOwner()
     {
         // The identity provider hands back an id that already owns a store, so the unique owner index rejects the save.
-        var takenOwner = new ApplicationUserId(Guid.NewGuid());
+        var takenOwner = new ApplicationUserId(TestIds.Next());
         Db.Stores.Add(Store.Create(takenOwner, "Existing", "Description", "Address"));
         await Db.SaveChangesAsync();
         ProvisioningReturns(new ProvisionUserResponse(takenOwner, ProvisionUserFailureReason.None));
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, ValidRequest());
+        }
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("ViolatesUniqueConstraint", await ErrorKeyAsync(response));
@@ -223,7 +264,7 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     [Fact]
     public async Task SaveOrCompensate_WhenTheSaveThrows_DeletesTheOwnerAndRethrows()
     {
-        var store = Store.Apply(new ApplicationUserId(Guid.NewGuid()), "Name", "Description", "Address");
+        var store = Store.Apply(new ApplicationUserId(TestIds.Next()), "Name", "Description", "Address");
         using var failingDb = new ConflictingProductsDbContext(Db, () => throw new InvalidOperationException("database is gone"));
 
         var thrown = await Assert.ThrowsAsync<InvalidOperationException>(() =>
@@ -237,7 +278,7 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     [Fact]
     public async Task SaveOrCompensate_WhenTheCompensationFailsToo_StillRethrowsTheSaveFailure()
     {
-        var store = Store.Apply(new ApplicationUserId(Guid.NewGuid()), "Name", "Description", "Address");
+        var store = Store.Apply(new ApplicationUserId(TestIds.Next()), "Name", "Description", "Address");
         using var failingDb = new ConflictingProductsDbContext(Db, () => throw new InvalidOperationException("database is gone"));
         DeprovisionUserClient.SendAsync(Arg.Any<DeprovisionUserRequest>(), Arg.Any<CancellationToken>())
             .Returns<Task<DeprovisionUserResponse>>(_ => throw new TimeoutException("identity provider is gone"));
@@ -253,7 +294,11 @@ public class ApplyTests(IntegrationTestWebAppFactory factory) : ProductsIntegrat
     {
         var request = ValidRequest() with { Email = "not-an-email" };
 
-        using var response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().PostAsJsonAsync(Route, request);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         await ProvisionUserClient.DidNotReceiveWithAnyArgs().SendAsync(default!, default);

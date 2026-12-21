@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Common.Application.Extensions;
 using Common.Application.Options;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Infrastructure.StockCounters;
 using Inventory.Tests.Support;
@@ -24,7 +25,7 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     private InventoryOptions Options => Factory.Services.GetRequiredService<IOptions<InventoryOptions>>().Value;
 
     private DateOnly BusinessToday =>
-        TimeProvider.System.GetToday(TimeZoneInfo.FindSystemTimeZoneById(Options.BusinessTimeZoneId));
+        HostClock.GetToday(TimeZoneInfo.FindSystemTimeZoneById(Options.BusinessTimeZoneId));
 
     private static Uri RouteOf(DefaultIdType storeId, DateOnly from, DateOnly? to = null)
     {
@@ -41,7 +42,7 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
-        await StockCounterWriter.AddCommittedAsync(db, storeId, units, day, DateTimeOffset.UtcNow, CancellationToken.None);
+        await StockCounterWriter.AddCommittedAsync(db, storeId, units, day, HostNow, CancellationToken.None);
     }
 
     private async Task<List<Response>> GetDaysAsync(Uri route)
@@ -54,8 +55,8 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     [Fact]
     public async Task GetDailyTotals_ReturnsOnlyThatStoresDaysInsideTheRangeOldestFirst()
     {
-        var storeId = DefaultIdType.CreateVersion7();
-        var otherStoreId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
+        var otherStoreId = TestIds.Next();
         var first = new DateOnly(2026, 3, 10);
         await SeedAsync(storeId, first.AddDays(2), 5);
         await SeedAsync(storeId, first, 3);
@@ -64,7 +65,11 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
         await SeedAsync(storeId, first.AddDays(3), 100);
         await SeedAsync(otherStoreId, first, 100);
 
-        var days = await GetDaysAsync(RouteOf(storeId, first, first.AddDays(2)));
+        List<Response> days;
+        using (Act())
+        {
+            days = await GetDaysAsync(RouteOf(storeId, first, first.AddDays(2)));
+        }
 
         Assert.Equal([first, first.AddDays(2)], days.Select(d => d.Day).ToArray());
         Assert.Equal(2, days[0].CommittedReservations);
@@ -76,13 +81,17 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     [Fact]
     public async Task GetDailyTotals_ToOmitted_StopsAtTodayInTheBusinessTimeZone()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         var today = BusinessToday;
         await SeedAsync(storeId, today.AddDays(-1), 1);
         await SeedAsync(storeId, today, 2);
         await SeedAsync(storeId, today.AddDays(1), 3);
 
-        var days = await GetDaysAsync(RouteOf(storeId, today.AddDays(-1)));
+        List<Response> days;
+        using (Act())
+        {
+            days = await GetDaysAsync(RouteOf(storeId, today.AddDays(-1)));
+        }
 
         Assert.Equal([today.AddDays(-1), today], days.Select(d => d.Day).ToArray());
     }
@@ -93,7 +102,11 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
         var from = new DateOnly(2026, 1, 1);
         var to = from.AddDays(Options.DailyTotalsMaxRangeDays);
 
-        var response = await StockLevelTestData.AuthedClient(Factory).GetAsync(RouteOf(DefaultIdType.CreateVersion7(), from, to));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory).GetAsync(RouteOf(TestIds.Next(), from, to));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -104,7 +117,11 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
         var from = new DateOnly(2026, 1, 1);
         var to = from.AddDays(Options.DailyTotalsMaxRangeDays - 1);
 
-        var days = await GetDaysAsync(RouteOf(DefaultIdType.CreateVersion7(), from, to));
+        List<Response> days;
+        using (Act())
+        {
+            days = await GetDaysAsync(RouteOf(TestIds.Next(), from, to));
+        }
 
         Assert.Empty(days);
     }
@@ -114,8 +131,12 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     {
         var from = new DateOnly(2026, 3, 10);
 
-        var response = await StockLevelTestData.AuthedClient(Factory)
-            .GetAsync(RouteOf(DefaultIdType.CreateVersion7(), from, from.AddDays(-1)));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory)
+                .GetAsync(RouteOf(TestIds.Next(), from, from.AddDays(-1)));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -125,7 +146,11 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     {
         var from = new DateOnly(2026, 3, 10);
 
-        var response = await StockLevelTestData.AuthedClient(Factory).GetAsync(RouteOf(DefaultIdType.Empty, from, from));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await StockLevelTestData.AuthedClient(Factory).GetAsync(RouteOf(DefaultIdType.Empty, from, from));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -135,7 +160,11 @@ public class DailyTotalsTests(IntegrationTestWebAppFactory factory) : BaseIntegr
     {
         var from = new DateOnly(2026, 3, 10);
 
-        var response = await Factory.CreateClient().GetAsync(RouteOf(DefaultIdType.CreateVersion7(), from, from));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await Factory.CreateClient().GetAsync(RouteOf(TestIds.Next(), from, from));
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }

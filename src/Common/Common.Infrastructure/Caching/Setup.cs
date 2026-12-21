@@ -29,6 +29,9 @@ public static class Setup
         // need no Size, and a memory cache with a size limit does not reject an entry that lacks one. Set before the
         // first FusionCacheEntryOptions below is created.
         FusionCacheGlobalDefaults.EntryOptionsSize = 1;
+        // A write or a removal returns once its notification is published, so a shutdown right after it cuts none off.
+        // One that cannot be published is retried from memory. Global for the same reason as the size.
+        FusionCacheGlobalDefaults.EntryOptionsAllowBackgroundBackplaneOperations = false;
         services.AddKeyedSingleton<IMemoryCache>(
             L1MemoryCacheServiceKey,
             (_, _) => new MemoryCache(new MemoryCacheOptions { SizeLimit = cachingOptions.MemoryCacheSizeLimit }));
@@ -61,16 +64,22 @@ public static class Setup
             // Boot even if Redis is briefly unreachable: the multiplexer reconnects in the background and
             // FusionCache's fail-safe serves from L1 in the meantime, so a Redis blip never takes the app down.
             configurationOptions.AbortOnConnectFail = false;
+            // One server can serve several applications. Every channel of every connection made from these options
+            // carries the application's name, and so does every key written through a connection handed out below.
+            configurationOptions.ChannelPrefix = RedisChannel.Literal(redis.AppName);
 
-            // One shared multiplexer drives the L2 distributed cache, the FusionCache backplane, and the
-            // Redis health check (resolved from DI in Setup.HealthChecks). Previously each spun up its own
-            // multiplexer (~2 TCP connections apiece); now they share a single connection.
+            // The shared multiplexer is for application code (health check, rate limiter, one-time codes), and the
+            // container disposes it after its users. A library that closes its connection gets one of its own.
             var multiplexer = ConnectionMultiplexer.Connect(configurationOptions);
-            services.AddSingleton<IConnectionMultiplexer>(multiplexer);
+            services.AddSingleton<IConnectionMultiplexer>(_ =>
+                NamespacedConnectionMultiplexer.Over(multiplexer, redis.AppName));
+            services.AddSingleton<OpenRedisConnection>(_ =>
+                async log => NamespacedConnectionMultiplexer.Over(
+                    await ConnectionMultiplexer.ConnectAsync(configurationOptions.Clone(), log), redis.AppName));
 
             services.AddStackExchangeRedisCache(o =>
             {
-                o.ConnectionMultiplexerFactory = () => Task.FromResult<IConnectionMultiplexer>(multiplexer);
+                o.ConfigurationOptions = configurationOptions.Clone();
                 o.InstanceName = redis.AppName;
             });
 
@@ -78,7 +87,7 @@ public static class Setup
             builder.TryWithRegisteredDistributedCache();
 
             builder.WithStackExchangeRedisBackplane(
-                o => o.ConnectionMultiplexerFactory = () => Task.FromResult<IConnectionMultiplexer>(multiplexer));
+                o => o.ConfigurationOptions = configurationOptions.Clone());
         }
 
         return services;

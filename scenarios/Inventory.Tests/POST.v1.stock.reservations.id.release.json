@@ -1,0 +1,288 @@
+{
+  "entry": "POST /v1/stock-reservations/{id}/release",
+  "handler": "Inventory.Endpoints.StockReservations.v1.Release.Endpoint.ReleaseStockReservationAsync",
+  "scenarios": [
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReadOnlyReservationTests.Release_ReadOnlyReservation_ReturnsConflictWithoutAWarehouseCallOrAMarker",
+      "status": 409,
+      "errorKey": "ReservationReadOnly",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReadOnlyReservationTests.ResolveReadOnly_ToReleased_LiftsTheFlagReleasesTheReservationAndTheOrdinaryCommandsWorkAgain",
+      "status": 204,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReconcileReleaseTests.Reconcile_WarehouseHasNoSuchRelease_AbandonsTheMarkerSoTheReleaseCanBeTriedAgain",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference, Status=Released"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleasedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_ActiveReservation_ReleasesThroughTheJsonProviderOfTheProductsStore",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference, Status=Released"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleasedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_AgainWhileTheFirstAttemptIsUnanswered_IsRefusedAsAmbiguousWithoutASecondCall",
+      "status": 400,
+      "errorKey": "AmbiguousPriorAttempt",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_AlreadyReleased_IsAnIdempotentNoOpWithoutASecondWarehouseCall",
+      "status": 204,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_AnswerThatCannotBeUsed_ReturnsBadGatewayAndAbandonsTheMarker(answer: NotFound, errorKey: \"WarehouseGatewayEndpointNotFound\")",
+      "status": 502,
+      "errorKey": "WarehouseGatewayEndpointNotFound",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_AnswerThatCannotBeUsed_ReturnsBadGatewayAndAbandonsTheMarker(answer: OK, errorKey: \"WarehouseGatewayMalformedResponse\")",
+      "status": 502,
+      "errorKey": "WarehouseGatewayMalformedResponse",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_CommittedReservation_ReturnsBadRequestWithoutAWarehouseCall",
+      "status": 400,
+      "errorKey": "CannotRelease",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_CredentialSealedUnderAnUnknownKey_ReturnsConflictAndLeavesNoMarker",
+      "status": 409,
+      "errorKey": "WarehouseCredentialUnreadable",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_DummyConnectionOnAProductionHost_ReturnsConflictAndLeavesNoMarker",
+      "status": 409,
+      "errorKey": "WarehouseDummyProviderNotAllowedInProduction",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_NoAnswerFromTheWarehouse_ReturnsGatewayTimeoutKeepsTheMarkerAndIsNeverSentAgain",
+      "status": 504,
+      "errorKey": "WarehouseGatewayOutcomeUnknown",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_OpenCircuitOfTheConnection_ReturnsServiceUnavailableWithoutACallAndAbandonsTheMarker",
+      "status": 503,
+      "errorKey": "WarehouseGatewayCircuitOpen",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_ProductOfAStoreOnTheOtherProvider_UsesThatProvidersWire",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference, Status=Released"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleasedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_StoreWithoutAnActiveConnection_ReturnsNotFoundAndLeavesNoAttemptMarker",
+      "status": 404,
+      "errorKey": "NotFound",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_WarehouseAddressRefusedAtConnect_ReturnsBadGatewayAndAbandonsTheMarker",
+      "status": 502,
+      "errorKey": "WarehouseGatewayAddressNotAllowed",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_WarehouseRefuses_ReturnsBadGatewayAndAbandonsTheMarkerSoARetryCanProceed",
+      "status": 502,
+      "errorKey": "WarehouseGatewayCallFailed",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_WarehouseThrottles_ReturnsTooManyRequestsAndAbandonsTheMarker",
+      "status": 429,
+      "errorKey": "WarehouseGatewayThrottled",
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptAbandonedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_WebhookAlreadyReleasedTheReservationWhileTheProviderReleases_SucceedsWithoutReleasingTwice",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReleaseTests.Release_WebhookTurnsTheReservationReadOnlyWhileTheProviderReleases_MirrorsTheReleaseAndSucceeds",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference, ProviderStatus=Released"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleaseAttemptConfirmedDomainEvent",
+        "StockReservation:V1StockReservationProviderStatusMirroredDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.WarehouseConnections.DummyProviderTests.Release_StoreWithADummyConnection_ReleasesWithoutAnyNetworkCall",
+      "status": 204,
+      "rows": [
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference",
+        "StockReservation Modified: LastReleaseAttemptOn, LastReleaseAttemptReference, Status=Released"
+      ],
+      "domainEvents": [
+        "StockReservation:V1StockReservationReleaseAttemptStartedDomainEvent",
+        "StockReservation:V1StockReservationReleasedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IWarehouseGateway.RequestReleaseAsync"
+      ]
+    }
+  ]
+}

@@ -1,23 +1,19 @@
 using Common.Application.Auth;
-using Common.Application.Options;
-using Common.Application.Persistence.Inbox;
-using Common.Domain.ResultMonad;
 using Common.Domain.StronglyTypedIds;
 using Common.IntegrationEvents;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.IAM;
 using Common.Tests;
+using Common.Tests.Helpers;
+using Common.Tests.Scenarios;
 using IAM.Application.Keycloak;
-using IAM.Domain.Errors;
 using IAM.Infrastructure.IntegrationEventHandlers;
 using IAM.Tests.InterModuleRequestHandlers;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using NSubstitute;
 using Xunit;
-using ZiggyCreatures.Caching.Fusion;
 
 namespace IAM.Tests.IntegrationEventHandlers;
 
@@ -36,7 +32,10 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
     {
         var ownerId = await ProvisionUserAsync();
 
-        await ConsumeAsync(new StoreApprovedIntegrationEvent(Guid.NewGuid(), ownerId));
+        using (Act())
+        {
+            await ConsumeAsync(new StoreApprovedIntegrationEvent(TestIds.Next(), ownerId));
+        }
 
         Assert.Contains(ownerId, await StoreOwnerIdsAsync());
     }
@@ -47,8 +46,11 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
     {
         var ownerId = await ProvisionUserAsync();
 
-        await ConsumeAsync(new StoreApprovedIntegrationEvent(Guid.NewGuid(), ownerId));
-        await ConsumeAsync(new StoreApprovedIntegrationEvent(Guid.NewGuid(), ownerId));
+        await ConsumeAsync(new StoreApprovedIntegrationEvent(TestIds.Next(), ownerId));
+        using (Act())
+        {
+            await ConsumeAsync(new StoreApprovedIntegrationEvent(TestIds.Next(), ownerId));
+        }
 
         Assert.Single(await StoreOwnerIdsAsync(), id => id == ownerId);
     }
@@ -57,51 +59,64 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
     [Fact]
     public async Task Consume_SameEventIdTwice_IsDeduplicatedByTheBaseClass()
     {
-        var adminClient = Substitute.For<IKeycloakAdminClient>();
-        adminClient.AssignRealmRoleAsync(Arg.Any<ApplicationUserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<Result>(Result.Success));
-        var handler = CreateHandler(adminClient);
-        var @event = new StoreApprovedIntegrationEvent(Guid.NewGuid(), new ApplicationUserId(Guid.NewGuid()));
+        var ownerId = await ProvisionUserAsync();
+        var @event = new StoreApprovedIntegrationEvent(TestIds.Next(), ownerId);
+        await ConsumeAsync(@event);
+        // Asking Keycloak again would be refused and throw.
+        FaultInjectingKeycloakAdminClient.FailNextRoleAssignmentFor(ownerId);
 
-        await handler.Consume(ContextFor(@event));
-        await handler.Consume(ContextFor(@event));
+        using (Act())
+        {
+            await ConsumeAsync(@event);
+        }
 
-        await adminClient.Received(1)
-            .AssignRealmRoleAsync(@event.OwnerId, KeycloakRoles.StoreOwner, Arg.Any<CancellationToken>());
+        Assert.Contains(ownerId, await StoreOwnerIdsAsync());
     }
 
     /// <summary>An owner Keycloak no longer has (deleted between approval and consumption) is skipped, never retried forever.</summary>
     [Fact]
     public async Task Consume_OwnerUnknownToKeycloak_SkipsWithoutThrowing()
     {
-        var unknownOwnerId = new ApplicationUserId(Guid.NewGuid());
+        var unknownOwnerId = new ApplicationUserId(TestIds.Next());
 
-        await ConsumeAsync(new StoreApprovedIntegrationEvent(Guid.NewGuid(), unknownOwnerId));
+        using (Act())
+        {
+            await ConsumeAsync(new StoreApprovedIntegrationEvent(TestIds.Next(), unknownOwnerId));
+        }
 
         Assert.DoesNotContain(unknownOwnerId, await StoreOwnerIdsAsync());
+    }
+
+    /// <summary>The skipped event leaves a trace: who has no account and which store waits for its role.</summary>
+    [Fact]
+    public async Task Consume_OwnerUnknownToKeycloak_LogsAWarningThatNamesTheOwnerAndTheStore()
+    {
+        var unknownOwnerId = new ApplicationUserId(TestIds.Next());
+        var storeId = TestIds.Next();
+        var logger = new CapturingLogger();
+        var handler = ActivatorUtilities.CreateInstance<AssignStoreOwnerRoleOnStoreApprovedHandler>(Scope.ServiceProvider, logger);
+
+        await handler.Consume(ContextFor(new StoreApprovedIntegrationEvent(storeId, unknownOwnerId)));
+
+        var warning = Assert.Single(logger.Warnings);
+        Assert.Equal(unknownOwnerId.ToString(), warning["UserId"]?.ToString());
+        Assert.Equal(storeId.ToString(), warning["StoreId"]?.ToString());
     }
 
     /// <summary>An identity-provider failure must surface as an exception so the bus retries instead of acking the message.</summary>
     [Fact]
     public async Task Consume_IdentityProviderUnavailable_ThrowsSoTheBusRetries()
     {
-        var adminClient = Substitute.For<IKeycloakAdminClient>();
-        adminClient.AssignRealmRoleAsync(Arg.Any<ApplicationUserId>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
-            .Returns(Task.FromResult<Result>(IdentityErrors.IdentityProviderUnavailable));
-        var handler = CreateHandler(adminClient);
-        var @event = new StoreApprovedIntegrationEvent(Guid.NewGuid(), new ApplicationUserId(Guid.NewGuid()));
+        var ownerId = await ProvisionUserAsync();
+        FaultInjectingKeycloakAdminClient.FailNextRoleAssignmentFor(ownerId);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => handler.Consume(ContextFor(@event)));
-    }
+        using (Act())
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => ConsumeAsync(new StoreApprovedIntegrationEvent(TestIds.Next(), ownerId)));
+        }
 
-    private AssignStoreOwnerRoleOnStoreApprovedHandler CreateHandler(IKeycloakAdminClient adminClient)
-    {
-        return new AssignStoreOwnerRoleOnStoreApprovedHandler(
-            adminClient,
-            Scope.ServiceProvider.GetRequiredService<IFusionCache>(),
-            Scope.ServiceProvider.GetRequiredService<IOptions<CachingOptions>>(),
-            StatelessInboxStore.Instance,
-            Scope.ServiceProvider.GetRequiredService<ILogger<AssignStoreOwnerRoleOnStoreApprovedHandler>>());
+        Assert.DoesNotContain(ownerId, await StoreOwnerIdsAsync());
     }
 
     private async Task<ApplicationUserId> ProvisionUserAsync()
@@ -110,7 +125,7 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
             .GetRequiredService<IInterModuleRequestClient<ProvisionUserRequest, ProvisionUserResponse>>();
         var provisioned = await provisionClient.SendAsync(
             ProvisionUserTestRequests.Create(
-                Scope.ServiceProvider, $"{Guid.NewGuid():N}@example.com", IamTestClient.NewPhoneNumber(), "A-Valid-Password-1"),
+                Scope.ServiceProvider, $"{TestIds.Token()}@example.com", IamTestClient.NewPhoneNumber(), "A-Valid-Password-1"),
             CancellationToken.None);
 
         return provisioned.UserId!.Value;
@@ -118,6 +133,7 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
 
     private async Task ConsumeAsync(StoreApprovedIntegrationEvent @event)
     {
+        ScenarioActs.Consumer(Factory.Services, typeof(AssignStoreOwnerRoleOnStoreApprovedHandler));
         var handler = Scope.ServiceProvider.GetRequiredService<AssignStoreOwnerRoleOnStoreApprovedHandler>();
         await handler.Consume(ContextFor(@event));
     }
@@ -134,6 +150,31 @@ public class AssignStoreOwnerRoleOnStoreApprovedHandlerTests(IntegrationTestWebA
     {
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
         return await adminClient.GetUserIdsInRoleAsync(KeycloakRoles.StoreOwner, 1000, CancellationToken.None);
+    }
+
+    private sealed class CapturingLogger : ILogger<AssignStoreOwnerRoleOnStoreApprovedHandler>
+    {
+        public List<Dictionary<string, object?>> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull
+        {
+            return null;
+        }
+
+        public bool IsEnabled(LogLevel logLevel)
+        {
+            return true;
+        }
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            // Copied here: a generated log method hands out a state object that it empties and uses again.
+            if (logLevel == LogLevel.Warning && state is IEnumerable<KeyValuePair<string, object?>> values)
+            {
+                Warnings.Add(values.ToDictionary(value => value.Key, value => value.Value));
+            }
+        }
     }
 }
 

@@ -1,0 +1,14 @@
+{
+  "entry": "GET /v1/stores/applications",
+  "handler": "Products.Endpoints.Stores.v1.ListApplications.Endpoint.ListApplicationsAsync",
+  "scenarios": [
+    {
+      "test": "Products.Tests.Endpoints.Stores.ApprovalLifecycleTests.ListApplications_ReturnsOnlyPendingStoresOldestFirst",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

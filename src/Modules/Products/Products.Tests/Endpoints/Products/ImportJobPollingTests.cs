@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Common.Application.Pagination;
 using Common.Domain.StronglyTypedIds;
+using Common.Tests.Helpers;
 using Products.Application.Imports;
 using Products.Domain.ProductTemplates;
 using Products.Domain.Stores;
@@ -18,7 +19,7 @@ public class ImportJobPollingTests(IntegrationTestWebAppFactory factory) : Produ
     private async Task<ProductImportJob> AddJobAsync(ApplicationUserId owner, DateTimeOffset queuedOn, string clientRequestId)
     {
         var job = ProductImportJob.Queue(
-            ProductImportJobId.New(), owner, queuedOn, StoreId.New(), ProductTemplateId.New(), clientRequestId, "products.xlsx", "key", string.Empty);
+            new ProductImportJobId(TestIds.Next()), owner, queuedOn, new StoreId(TestIds.Next()), new ProductTemplateId(TestIds.Next()), clientRequestId, "products.xlsx", "key", string.Empty);
         job.MarkSucceeded(queuedOn.AddMinutes(1));
         Db.ImportJobs.Add(job);
         await Db.SaveChangesAsync();
@@ -30,8 +31,12 @@ public class ImportJobPollingTests(IntegrationTestWebAppFactory factory) : Produ
     {
         var job = await AddJobAsync(DefaultUser, Now, "request-1");
 
-        var response = await AuthorizedClient().GetFromJsonAsync<ImportResponse>(
-            new Uri($"/v1/products/imports/{job.Id}", UriKind.Relative), JsonSerializerOptions);
+        ImportResponse? response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetFromJsonAsync<ImportResponse>(
+                new Uri($"/v1/products/imports/{job.Id}", UriKind.Relative), JsonSerializerOptions);
+        }
 
         Assert.NotNull(response);
         Assert.Equal(job.Id, response.JobId);
@@ -43,9 +48,13 @@ public class ImportJobPollingTests(IntegrationTestWebAppFactory factory) : Produ
     [Fact]
     public async Task GetImport_JobOfAnotherUser_Returns404()
     {
-        var job = await AddJobAsync(new ApplicationUserId(Guid.NewGuid()), Now, "request-1");
+        var job = await AddJobAsync(new ApplicationUserId(TestIds.Next()), Now, "request-1");
 
-        using var response = await AuthorizedClient().GetAsync(new Uri($"/v1/products/imports/{job.Id}", UriKind.Relative));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await AuthorizedClient().GetAsync(new Uri($"/v1/products/imports/{job.Id}", UriKind.Relative));
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -56,11 +65,16 @@ public class ImportJobPollingTests(IntegrationTestWebAppFactory factory) : Produ
         var oldest = await AddJobAsync(DefaultUser, Now, "request-1");
         var middle = await AddJobAsync(DefaultUser, Now.AddHours(1), "request-2");
         var newest = await AddJobAsync(DefaultUser, Now.AddHours(2), "request-3");
-        await AddJobAsync(new ApplicationUserId(Guid.NewGuid()), Now.AddHours(3), "request-4");
+        await AddJobAsync(new ApplicationUserId(TestIds.Next()), Now.AddHours(3), "request-4");
         var client = AuthorizedClient();
 
-        var first = await client.GetFromJsonAsync<PaginationResponse<ImportResponse>>(
-            new Uri("/v1/products/imports?PageNumber=1&PageSize=2&IncludeTotal=false", UriKind.Relative), JsonSerializerOptions);
+        PaginationResponse<ImportResponse>? first;
+        using (Act())
+        {
+            first = await client.GetFromJsonAsync<PaginationResponse<ImportResponse>>(
+                new Uri("/v1/products/imports?PageNumber=1&PageSize=2&IncludeTotal=false", UriKind.Relative), JsonSerializerOptions);
+        }
+
         Assert.NotNull(first);
         Assert.NotNull(first.NextCursor);
 

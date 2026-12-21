@@ -1,6 +1,9 @@
 using System.Reflection;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Common.Application.JsonConverters;
+using Common.Application.Localization.Resources;
+using Common.Application.Logging;
 using Common.Application.Options;
 using Common.Endpoints.Versioning;
 using Common.Endpoints.Webhooks;
@@ -14,7 +17,6 @@ using Common.Infrastructure.Resiliency;
 using Common.Infrastructure.Security;
 using Common.Infrastructure.Storage;
 using Common.InterModuleRequests;
-using Common.Application.Localization.Resources;
 using FluentValidation;
 using Host.Middlewares;
 using Microsoft.AspNetCore.Authentication;
@@ -37,6 +39,8 @@ internal static partial class Setup
                 x.SerializerOptions.Converters.Add(new StrictDateTimeOffsetJsonConverter());
                 x.SerializerOptions.Converters.Add(new JsonStringEnumConverter(allowIntegerValues: false));
                 x.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+                x.SerializerOptions.TypeInfoResolver = (x.SerializerOptions.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver())
+                    .WithAddedModifier(NullListElementRefusal.Apply);
             })
             .Configure<HostOptions>(x =>
             {
@@ -57,8 +61,7 @@ internal static partial class Setup
             .AddValidatorsFromAssemblies(moduleAssemblies)
             .AddCommonDependencies(configuration, moduleAssemblies, env)
             .AddCustomMassTransit(configuration, moduleAssemblies)
-            .AddCustomHealthChecks(configuration)
-            .AddEnrichLogsWithUserInfoMiddleware();
+            .AddCustomHealthChecks(configuration);
     }
 
     public static IApplicationBuilder UseInfrastructure(this IApplicationBuilder app)
@@ -77,8 +80,7 @@ internal static partial class Setup
         var hasAuth = app.ApplicationServices.GetService<IAuthenticationSchemeProvider>() != null;
         if (hasAuth)
         {
-            app.UseAuthentication()
-                .UseMiddleware<EnrichLogsWithUserInfoMiddleware>();
+            app.UseAuthentication();
         }
 
         // After UseAuthentication so the global limiter and policies can partition by the authenticated
@@ -162,7 +164,7 @@ internal static partial class Setup
                 context.ProblemDetails.Instance =
                     $"{context.HttpContext.Request.Method} {context.HttpContext.Request.Path.Value}";
 
-                context.ProblemDetails.Extensions.TryAdd("traceId", context.HttpContext.TraceIdentifier);
+                context.ProblemDetails.Extensions["traceId"] = RequestTraceId.Of(context.HttpContext);
                 context.ProblemDetails.Extensions.TryAdd("environment", env.EnvironmentName);
 
                 if (context.ProblemDetails is HttpValidationProblemDetails)
@@ -189,10 +191,5 @@ internal static partial class Setup
             .AddCommonObjectStorage()
             .AddCommonSecretProtection()
             .AddCommonAuth();
-    }
-
-    private static IServiceCollection AddEnrichLogsWithUserInfoMiddleware(this IServiceCollection services)
-    {
-        return services.AddScoped<EnrichLogsWithUserInfoMiddleware>();
     }
 }

@@ -1,0 +1,48 @@
+{
+  "entry": "POST /v1/stores/{id}/deactivate",
+  "handler": "Products.Endpoints.Stores.v1.Deactivate.Endpoint.DeactivateStoreAsync",
+  "scenarios": [
+    {
+      "test": "Products.Tests.Endpoints.Stores.ApprovalLifecycleTests.Deactivate_SuspendedStore_ClosesItForGood",
+      "status": 204,
+      "rows": [
+        "Store Modified: Status=Inactive"
+      ],
+      "domainEvents": [
+        "Store:V1StoreDeactivatedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StoreAccessChangedIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.Stores.DeactivateTests.Deactivate_StoreHoldingProductsWithStock_RaisesTheStockOnHandEventWithTheCount",
+      "status": 204,
+      "rows": [
+        "Store Modified: Status=Inactive"
+      ],
+      "domainEvents": [
+        "Store:V1StoreDeactivatedWithStockOnHandDomainEvent"
+      ],
+      "integrationEvents": [
+        "StoreAccessChangedIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Products.Tests.Endpoints.Stores.DeactivateTests.Deactivate_StoreWithoutStock_RaisesThePlainEvent",
+      "status": 204,
+      "rows": [
+        "Store Modified: Status=Inactive"
+      ],
+      "domainEvents": [
+        "Store:V1StoreDeactivatedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StoreAccessChangedIntegrationEvent"
+      ],
+      "outboundCalls": []
+    }
+  ]
+}

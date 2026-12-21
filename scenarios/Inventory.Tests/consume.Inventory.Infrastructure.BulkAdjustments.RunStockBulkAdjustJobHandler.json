@@ -1,0 +1,254 @@
+{
+  "entry": "consume Inventory.Infrastructure.BulkAdjustments.RunStockBulkAdjustJobHandler",
+  "scenarios": [
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_CancelledWhileReadingTheFile_HandsTheJobBackWithAMessageOfItsOwnAndRethrows",
+      "rows": [
+        "StockBulkAdjustJob Modified: StartedOn, Status=Queued",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [
+        "StockBulkAdjustRequestedIntegrationEvent"
+      ],
+      "outboundCalls": [
+        "IPrivateObjectStore.DownloadAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_ConcurrentWriterDuringTheBatch_RejectsItsRowsAsConcurrentUpdateAndFinishesTheJob",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "ConcurrentUpdate"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_FileBiggerThanOneMessage_QueuesItselfAgainAndKeepsTheUpload",
+      "rows": [
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Queued",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [
+        "StockBulkAdjustRequestedIntegrationEvent"
+      ],
+      "outboundCalls": [
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "InvalidProductId"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_FileOverTheHostsRowCap_FailsWithTooManyRowsAndAdjustsNothing",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Failed",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "TooManyRows"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_FileThatIsNotAWorkbook_FailsAsUnreadableAndDeletesTheUpload",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Failed",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "FileUnreadable"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_JobStoredWithoutAReason_RejectsTheRowAsReasonRequiredAndChangesNoStock",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "ReasonRequired"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_JobThatIsNotQueued_AdjustsNothingAndQueuesNothing",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_RowBringingAStockLevelBackToItsThreshold_QueuesTheRecoveredIntegrationEvent",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows",
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent",
+        "StockLevel:V1StockLowThresholdRecoveredDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockLowThresholdRecoveredIntegrationEvent"
+      ],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_RowPastTheLargestQuantityAStockLevelCanHold_IsRejectedAndTheOtherRowsAreApplied",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows",
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "QuantityLimitExceeded"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_RowTakingAStockLevelBelowItsThreshold_QueuesTheCrossedIntegrationEvent",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows",
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent",
+        "StockLevel:V1StockLowThresholdCrossedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockLowThresholdCrossedIntegrationEvent"
+      ],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_RowsOfAStoreWithAConnection_AdjustsTheStockQueuesOnePushAndDeletesTheUpload",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows",
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=Adjusted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockPushDueIntegrationEvent"
+      ],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_RowsThatCannotBeApplied_ReportsThemAndChangesNoStock",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Succeeded",
+        "StockBulkAdjustJob Modified: LastProcessedRow, Progress, RequeueCount, RowErrors, RowsAdjusted, RowsRejected",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running",
+        "StockBulkAdjustJob Modified: TotalRows"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ],
+      "refusals": [
+        "InsufficientStock",
+        "InvalidProductId",
+        "InvalidQuantity",
+        "MissingProductId",
+        "UnknownProduct"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.BulkAdjustments.StockBulkAdjustJobRunnerTests.Consume_StorageFailingOnTheDownload_FailsTheJobAsUnexpectedAndDeletesTheUpload",
+      "rows": [
+        "StockBulkAdjustJob Modified: FailureKey, FinishedOn, Status=Failed",
+        "StockBulkAdjustJob Modified: ObjectKey",
+        "StockBulkAdjustJob Modified: StartedOn, Status=Running"
+      ],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IPrivateObjectStore.DeleteAsync",
+        "IPrivateObjectStore.DownloadAsync"
+      ]
+    }
+  ]
+}

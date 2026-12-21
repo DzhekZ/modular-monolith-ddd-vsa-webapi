@@ -56,7 +56,6 @@
       "matchPackageNames": [
         "xunit{/,}**",
         "NSubstitute{/,}**",
-        "Bogus{/,}**",
         "Testcontainers{/,}**",
         "Respawn{/,}**"
       ]

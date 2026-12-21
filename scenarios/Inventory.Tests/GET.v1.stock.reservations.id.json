@@ -1,0 +1,22 @@
+{
+  "entry": "GET /v1/stock-reservations/{id}",
+  "handler": "Inventory.Endpoints.StockReservations.v1.Get.Endpoint.GetStockReservationAsync",
+  "scenarios": [
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.MyStockReservationsTests.Get_AdministrationRoute_StillReadsAnyReservation",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.Endpoints.StockReservations.ReadOnlyReservationTests.Get_ReadOnlyReservation_ShowsTheFlagAndTheProvidersLastWordNextToTheLocalStatus",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    }
+  ]
+}

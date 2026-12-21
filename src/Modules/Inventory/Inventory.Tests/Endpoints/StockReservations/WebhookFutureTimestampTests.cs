@@ -1,5 +1,6 @@
 using System.Net;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.WarehouseConnections;
@@ -24,7 +25,7 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
 
     private async Task<Scenario> SeedAsync()
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         var (connection, secret) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId);
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         var reservation = await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId);
@@ -50,7 +51,11 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", "confirmed", DateTimeOffset.UtcNow.AddDays(1));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", "confirmed", HostNow.AddDays(1));
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Contains(
@@ -71,7 +76,7 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
 
         var result = await intake.ReceiveAsync(
             scenario.Connection, "delivery-1", scenario.Reservation.Id, "provider-ref-1", "confirmed",
-            DateTimeOffset.UtcNow.AddDays(1), CancellationToken.None);
+            HostNow.AddDays(1), CancellationToken.None);
 
         Assert.True(result.IsFailure);
         Assert.Equal(StockReservationErrors.WebhookOccurredOnInTheFuture.Key, result.Error!.Key);
@@ -84,13 +89,13 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
     public async Task ReceiveAsync_RecordedDeliveryRepeatedWithATimestampFarInTheFuture_IsRefusedToo()
     {
         var scenario = await SeedAsync();
-        await PostAsync(scenario, "delivery-1", "confirmed", DateTimeOffset.UtcNow.AddSeconds(-5));
+        await PostAsync(scenario, "delivery-1", "confirmed", HostNow.AddSeconds(-5));
         await using var scope = Factory.Services.CreateAsyncScope();
         var intake = scope.ServiceProvider.GetRequiredService<WarehouseWebhookIntake>();
 
         var result = await intake.ReceiveAsync(
             scenario.Connection, "delivery-1", scenario.Reservation.Id, "provider-ref-1", "confirmed",
-            DateTimeOffset.UtcNow.AddDays(1), CancellationToken.None);
+            HostNow.AddDays(1), CancellationToken.None);
 
         Assert.True(result.IsFailure);
         Assert.Equal(StockReservationErrors.WebhookOccurredOnInTheFuture.Key, result.Error!.Key);
@@ -105,7 +110,7 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
 
         var result = await intake.ReceiveAsync(
             scenario.Connection, "delivery-1", scenario.Reservation.Id, "provider-ref-1", "released",
-            DateTimeOffset.UtcNow.AddSeconds(30), CancellationToken.None);
+            HostNow.AddSeconds(30), CancellationToken.None);
 
         Assert.False(result.IsFailure);
         Assert.Equal(WebhookDeliveryOutcome.Applied, result.Value);
@@ -115,9 +120,13 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
     public async Task Webhook_RefusedFutureTimestamp_DoesNotMakeTheNextDeliveryStale()
     {
         var scenario = await SeedAsync();
-        await PostAsync(scenario, "delivery-1", "held", DateTimeOffset.UtcNow.AddDays(1));
+        await PostAsync(scenario, "delivery-1", "held", HostNow.AddDays(1));
 
-        var next = await PostAsync(scenario, "delivery-2", "released", DateTimeOffset.UtcNow.AddSeconds(-5));
+        HttpResponseMessage next;
+        using (Act())
+        {
+            next = await PostAsync(scenario, "delivery-2", "released", HostNow.AddSeconds(-5));
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, next.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -129,7 +138,11 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", "released", DateTimeOffset.UtcNow.AddSeconds(30));
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", "released", HostNow.AddSeconds(30));
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, scenario.Reservation.Id);
@@ -142,7 +155,11 @@ public class WebhookFutureTimestampTests(IntegrationTestWebAppFactory factory) :
     {
         var scenario = await SeedAsync();
 
-        var response = await PostAsync(scenario, "delivery-1", "released", occurredOn: null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await PostAsync(scenario, "delivery-1", "released", occurredOn: null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }

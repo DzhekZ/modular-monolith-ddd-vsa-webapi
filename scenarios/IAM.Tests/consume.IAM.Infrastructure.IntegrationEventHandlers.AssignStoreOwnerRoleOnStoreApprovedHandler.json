@@ -1,0 +1,54 @@
+{
+  "entry": "consume IAM.Infrastructure.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandler",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandlerTests.Consume_ApprovedStore_AssignsTheStoreOwnerRealmRole",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.AssignRealmRoleAsync"
+      ]
+    },
+    {
+      "test": "IAM.Tests.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandlerTests.Consume_IdentityProviderUnavailable_ThrowsSoTheBusRetries",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.AssignRealmRoleAsync"
+      ],
+      "refusals": [
+        "IdentityProviderUnavailable"
+      ]
+    },
+    {
+      "test": "IAM.Tests.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandlerTests.Consume_OwnerUnknownToKeycloak_SkipsWithoutThrowing",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.AssignRealmRoleAsync"
+      ],
+      "refusals": [
+        "NotFound"
+      ]
+    },
+    {
+      "test": "IAM.Tests.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandlerTests.Consume_SameEventIdTwice_IsDeduplicatedByTheBaseClass",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "IAM.Tests.IntegrationEventHandlers.AssignStoreOwnerRoleOnStoreApprovedHandlerTests.Consume_TwiceForTheSameOwner_IsHarmless",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.AssignRealmRoleAsync"
+      ]
+    }
+  ]
+}

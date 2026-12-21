@@ -1,0 +1,34 @@
+{
+  "entry": "GET /v1/api-keys/",
+  "handler": "IAM.Endpoints.ApiKeys.v1.List.Endpoint.ListApiKeysAsync",
+  "scenarios": [
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.Administration_IsForSystemAdminsOnly",
+      "status": 403,
+      "errorKey": "Forbidden",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.Key_PassesItsOwnScopes_AndNothingElse",
+      "status": 403,
+      "errorKey": "Forbidden",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.List_ShowsEveryKey_RevokedOnesIncluded",
+      "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakApiKeyStore.ListAsync"
+      ]
+    }
+  ]
+}

@@ -2,7 +2,9 @@ using Common.Application.Auth;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.IAM;
 using Common.Tests;
+using Common.Tests.Helpers;
 using IAM.Application.Keycloak;
+using IAM.Domain.Errors;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -19,9 +21,15 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     public async Task ProvisionUser_ValidRequest_CreatesUserWithOnlyTheBasicRole()
     {
         var phone = IamTestClient.NewPhoneNumber();
-        var email = $"{Guid.NewGuid():N}@example.com";
+        var email = $"{TestIds.Token()}@example.com";
 
-        var response = await SendAsync(Request(email, phone, ValidPassword));
+        var request = Request(email, phone, ValidPassword);
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
 
         Assert.Equal(ProvisionUserFailureReason.None, response.FailureReason);
         Assert.NotNull(response.UserId);
@@ -39,7 +47,7 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     {
         var phone = IamTestClient.NewPhoneNumber();
 
-        var response = await SendAsync(Request($"{Guid.NewGuid():N}@example.com", phone, ValidPassword));
+        var response = await SendAsync(Request($"{TestIds.Token()}@example.com", phone, ValidPassword));
 
         Assert.Equal(ProvisionUserFailureReason.None, response.FailureReason);
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
@@ -51,7 +59,7 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     [Fact]
     public async Task ProvisionUser_ValidRequest_MarksTheEmailVerifiedBecauseTheCallerVerifiedIt()
     {
-        var response = await SendAsync(Request($"{Guid.NewGuid():N}@example.com", IamTestClient.NewPhoneNumber(), ValidPassword));
+        var response = await SendAsync(Request($"{TestIds.Token()}@example.com", IamTestClient.NewPhoneNumber(), ValidPassword));
 
         Assert.Equal(ProvisionUserFailureReason.None, response.FailureReason);
         Assert.True(await KeycloakUserAttributeReader.EmailVerifiedAsync(factory, Scope.ServiceProvider, response.UserId!.Value));
@@ -61,7 +69,7 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     public async Task ProvisionUser_ValidRequest_CreatesAUserWhoCanLogInWithTheDecryptedPassword()
     {
         var phone = IamTestClient.NewPhoneNumber();
-        var email = $"{Guid.NewGuid():N}@example.com";
+        var email = $"{TestIds.Token()}@example.com";
 
         var response = await SendAsync(Request(email, phone, ValidPassword));
 
@@ -73,8 +81,13 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     [Fact]
     public async Task ProvisionUser_PhoneNumberAlreadyRegistered_ReportsThePhoneNumber()
     {
-        var response = await SendAsync(Request(
-            $"{Guid.NewGuid():N}@example.com", SeedUsers.BasicPhone, ValidPassword));
+        var request = Request($"{TestIds.Token()}@example.com", SeedUsers.BasicPhone, ValidPassword);
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
 
         Assert.Equal(ProvisionUserFailureReason.PhoneNumberAlreadyRegistered, response.FailureReason);
         Assert.Null(response.UserId);
@@ -83,11 +96,16 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     [Fact]
     public async Task ProvisionUser_EmailAlreadyRegistered_ReportsTheEmail()
     {
-        var email = $"{Guid.NewGuid():N}@example.com";
+        var email = $"{TestIds.Token()}@example.com";
         await SendAsync(Request(email, IamTestClient.NewPhoneNumber(), ValidPassword));
 
-        var response = await SendAsync(Request(
-            email, IamTestClient.NewPhoneNumber(), ValidPassword, "Grace", "Hopper"));
+        var request = Request(email, IamTestClient.NewPhoneNumber(), ValidPassword, "Grace", "Hopper");
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
 
         Assert.Equal(ProvisionUserFailureReason.EmailAlreadyRegistered, response.FailureReason);
         Assert.Null(response.UserId);
@@ -96,8 +114,13 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
     [Fact]
     public async Task ProvisionUser_PasswordViolatesPolicy_ReportsRejectedWithTheIdentityProviderMessage()
     {
-        var response = await SendAsync(Request(
-            $"{Guid.NewGuid():N}@example.com", IamTestClient.NewPhoneNumber(), "short"));
+        var request = Request($"{TestIds.Token()}@example.com", IamTestClient.NewPhoneNumber(), "short");
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
 
         Assert.Equal(ProvisionUserFailureReason.Rejected, response.FailureReason);
         Assert.Null(response.UserId);
@@ -110,13 +133,35 @@ public class ProvisionUserRequestHandlerTests(IntegrationTestWebAppFactory facto
         var phone = IamTestClient.NewPhoneNumber();
         FaultInjectingKeycloakAdminClient.FailNextRoleAssignmentFor(phone);
 
-        var response = await SendAsync(Request(
-            $"{Guid.NewGuid():N}@example.com", phone, ValidPassword));
+        var request = Request($"{TestIds.Token()}@example.com", phone, ValidPassword);
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
 
         Assert.Equal(ProvisionUserFailureReason.IdentityProviderUnavailable, response.FailureReason);
         Assert.Null(response.UserId);
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
         Assert.Null(await adminClient.FindUserByUsernameAsync(phone, CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ProvisionUser_IdentityProviderDown_ReportsUnavailableAndAssignsNoRole()
+    {
+        var phone = IamTestClient.NewPhoneNumber();
+        FaultInjectingKeycloakAdminClient.RefuseNextCreationOf(phone, IdentityErrors.IdentityProviderUnavailable);
+        var request = Request($"{TestIds.Token()}@example.com", phone, ValidPassword);
+
+        ProvisionUserResponse response;
+        using (Act())
+        {
+            response = await SendAsync(request);
+        }
+
+        Assert.Equal(ProvisionUserFailureReason.IdentityProviderUnavailable, response.FailureReason);
+        Assert.Null(response.UserId);
     }
 
     private ProvisionUserRequest Request(

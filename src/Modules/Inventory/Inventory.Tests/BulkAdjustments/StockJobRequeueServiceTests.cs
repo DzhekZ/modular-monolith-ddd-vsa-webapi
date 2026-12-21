@@ -5,6 +5,9 @@ using Common.Application.Jobs;
 using Common.Application.Options;
 using Common.Domain.StronglyTypedIds;
 using Common.IntegrationEvents;
+using Common.Tests;
+using Common.Tests.Helpers;
+using Common.Tests.Scenarios;
 using Inventory.Application.BulkAdjustments;
 using Inventory.Application.Persistence;
 using Inventory.Infrastructure.BulkAdjustments;
@@ -31,20 +34,25 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
         var sweep = new StockJobRequeueService(
             services.GetRequiredService<IInventoryDbContext>(),
             services.GetRequiredService<IIntegrationEventOutbox>(),
-            TimeProvider.System,
+            HostClock,
             TestInventoryOptions.Wrapped(configure),
             NullLogger<StockJobRequeueService>.Instance);
 
         await sweep.SweepAsync();
     }
 
+    private Task SweepThroughHostAsync()
+    {
+        return ScenarioActs.SweepAsync<StockJobRequeueService>(Factory.Services, s => s.SweepAsync(CancellationToken.None));
+    }
+
     /// <summary>One user per job: a user may have only one active job.</summary>
     private async Task<StockBulkAdjustJob> AddRunningJobAsync(TimeSpan runningFor, int requeueCount = 0)
     {
         var job = StockBulkAdjustJob.Queue(
-            StockBulkAdjustJobId.New(), new ApplicationUserId(Guid.NewGuid()), DateTimeOffset.UtcNow.AddHours(-2),
-            Guid.NewGuid().ToString("N"), "adjustments.xlsx", "key", "Cycle count");
-        job.MarkRunning(DateTimeOffset.UtcNow - runningFor);
+            new StockBulkAdjustJobId(TestIds.Next()), new ApplicationUserId(TestIds.Next()), HostNow.AddHours(-2),
+            TestIds.Token(), "adjustments.xlsx", "key", "Cycle count");
+        job.MarkRunning(HostNow - runningFor);
         Db.StockBulkAdjustJobs.Add(job);
         await Db.SaveChangesAsync();
         if (requeueCount > 0)
@@ -73,7 +81,10 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
     {
         var stuck = await AddRunningJobAsync(PastTheLease);
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         var job = await ReloadAsync(stuck.Id);
         Assert.Equal(JobStatus.Queued, job.Status);
@@ -87,7 +98,10 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
     {
         var fresh = await AddRunningJobAsync(TimeSpan.FromMinutes(1));
 
-        await SweepAsync();
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         var job = await ReloadAsync(fresh.Id);
         Assert.Equal(JobStatus.Running, job.Status);
@@ -113,13 +127,13 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
     public async Task Sweep_QueuedAndFinishedJobs_AreLeftAlone()
     {
         var queued = StockBulkAdjustJob.Queue(
-            StockBulkAdjustJobId.New(), new ApplicationUserId(Guid.NewGuid()), DateTimeOffset.UtcNow.AddHours(-2),
-            Guid.NewGuid().ToString("N"), "adjustments.xlsx", "key", "Cycle count");
+            new StockBulkAdjustJobId(TestIds.Next()), new ApplicationUserId(TestIds.Next()), HostNow.AddHours(-2),
+            TestIds.Token(), "adjustments.xlsx", "key", "Cycle count");
         var finished = StockBulkAdjustJob.Queue(
-            StockBulkAdjustJobId.New(), new ApplicationUserId(Guid.NewGuid()), DateTimeOffset.UtcNow.AddHours(-2),
-            Guid.NewGuid().ToString("N"), "adjustments.xlsx", "key", "Cycle count");
-        finished.MarkRunning(DateTimeOffset.UtcNow - PastTheLease);
-        finished.MarkSucceeded(DateTimeOffset.UtcNow.AddMinutes(-20));
+            new StockBulkAdjustJobId(TestIds.Next()), new ApplicationUserId(TestIds.Next()), HostNow.AddHours(-2),
+            TestIds.Token(), "adjustments.xlsx", "key", "Cycle count");
+        finished.MarkRunning(HostNow - PastTheLease);
+        finished.MarkSucceeded(HostNow.AddMinutes(-20));
         Db.StockBulkAdjustJobs.AddRange(queued, finished);
         await Db.SaveChangesAsync();
 
@@ -135,7 +149,10 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
     {
         var poisoned = await AddRunningJobAsync(PastTheLease, requeueCount: 3);
 
-        await SweepAsync(o => o.StockJobMaxRequeues = 3);
+        using (Act())
+        {
+            await SweepThroughHostAsync();
+        }
 
         var job = await ReloadAsync(poisoned.Id);
         Assert.Equal(JobStatus.Failed, job.Status);
@@ -173,13 +190,13 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
         var sweep = new StockJobRequeueService(
             services.GetRequiredService<IInventoryDbContext>(),
             services.GetRequiredService<IIntegrationEventOutbox>(),
-            TimeProvider.System,
+            HostClock,
             TestInventoryOptions.Wrapped(),
             NullLogger<StockJobRequeueService>.Instance);
-        var leaseExpiredBefore = DateTimeOffset.UtcNow.AddMinutes(-15);
+        var leaseExpiredBefore = HostNow.AddMinutes(-15);
 
         Assert.False(await sweep.RequeueAsync(reclaimed.Id, leaseExpiredBefore, CancellationToken.None));
-        Assert.False(await sweep.AbandonAsync(reclaimed.Id, leaseExpiredBefore, DateTimeOffset.UtcNow, CancellationToken.None));
+        Assert.False(await sweep.AbandonAsync(reclaimed.Id, leaseExpiredBefore, HostNow, CancellationToken.None));
 
         Assert.Equal(JobStatus.Running, (await ReloadAsync(reclaimed.Id)).Status);
         Assert.Empty(await RequestedJobIdsAsync());
@@ -194,7 +211,7 @@ public class StockJobRequeueServiceTests(IntegrationTestWebAppFactory factory) :
 
         using var scope = Factory.Services.CreateScope();
         var jobs = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>().StockBulkAdjustJobs;
-        Assert.True(await jobs.TryClaimAsync(stuck.Id, DateTimeOffset.UtcNow, CancellationToken.None));
+        Assert.True(await jobs.TryClaimAsync(stuck.Id, HostNow, CancellationToken.None));
     }
 
     [Fact]

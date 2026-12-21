@@ -1,5 +1,6 @@
 using System.Net;
 using Common.Domain.StronglyTypedIds;
+using Common.Tests.Helpers;
 using Products.Domain.Stores;
 using Products.Domain.Stores.DomainEvents.v1;
 using Products.Domain.Stores.Errors;
@@ -9,7 +10,7 @@ namespace Products.Tests.Stores;
 
 public class StoreApprovalTests
 {
-    private readonly ApplicationUserId _ownerId = new(DefaultIdType.CreateVersion7());
+    private readonly ApplicationUserId _ownerId = new(TestIds.Next());
 
     private Store PendingStore()
     {
@@ -144,5 +145,58 @@ public class StoreApprovalTests
         Assert.Equal(StoreStatus.Inactive, store.Status);
         Assert.IsType<V1StoreDeactivatedDomainEvent>(Assert.Single(store.Events));
         Assert.Equal(StoreErrors.NotSuspended, reinstated.Error);
+    }
+
+    [Fact]
+    public void Deactivate_PendingStore_RejectsTheApplication()
+    {
+        var store = PendingStore();
+
+        var result = store.Deactivate();
+
+        Assert.False(result.IsFailure);
+        Assert.Equal(StoreStatus.Inactive, store.Status);
+        Assert.IsType<V1StoreDeactivatedDomainEvent>(Assert.Single(store.Events));
+        Assert.Equal(StoreErrors.NotPendingApproval, store.Approve().Error);
+    }
+
+    [Fact]
+    public void Suspend_SuspendedStore_SucceedsWithoutRaisingAnEvent()
+    {
+        var store = ActiveStore();
+        store.Suspend();
+        store.ClearEvents();
+
+        var result = store.Suspend();
+
+        Assert.False(result.IsFailure);
+        Assert.Equal(StoreStatus.Suspended, store.Status);
+        Assert.Empty(store.Events);
+    }
+
+    [Fact]
+    public void Reinstate_ActiveStore_SucceedsWithoutRaisingAnEvent()
+    {
+        var store = ActiveStore();
+
+        var result = store.Reinstate();
+
+        Assert.False(result.IsFailure);
+        Assert.Equal(StoreStatus.Active, store.Status);
+        Assert.Empty(store.Events);
+    }
+
+    [Fact]
+    public void Deactivate_InactiveStore_SucceedsWithoutRaisingAnEvent()
+    {
+        var store = ActiveStore();
+        store.Deactivate();
+        store.ClearEvents();
+
+        var result = store.Deactivate();
+
+        Assert.False(result.IsFailure);
+        Assert.Equal(StoreStatus.Inactive, store.Status);
+        Assert.Empty(store.Events);
     }
 }

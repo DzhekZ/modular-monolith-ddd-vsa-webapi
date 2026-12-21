@@ -56,7 +56,7 @@ public static class OverlapProbeJob
 /// </summary>
 public sealed class SkipOverlappingRecurringJobFilterIntegrationTests : IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(ContainerImages.Postgres).Build();
+    private readonly PostgreSqlContainer _postgres = new PostgreSqlBuilder(TestImages.Postgres).Build();
 
     public async ValueTask InitializeAsync()
     {

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Common.IntegrationEvents;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Domain.StockLevels;
 using Inventory.Tests.Support;
 using Xunit;
@@ -19,7 +20,11 @@ public class ReceiveTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 10);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 5, reason = "Supplier delivery" });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 5, reason = "Supplier delivery" });
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(15, (await StockLevelTestData.ReloadStockLevelAsync(Factory.Services, stockLevel.Id)).QuantityOnHand);
@@ -36,10 +41,14 @@ public class ReceiveTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: 3, lowStockThreshold: 5);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 4 });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 4 });
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        var queued = await StockLevelTestData.QueuedEventsAsync<StockLowThresholdRecoveredIntegrationEvent>(Factory.Services);
+        var queued = await OutboxQueue.QueuedEventsAsync<StockLowThresholdRecoveredIntegrationEvent>(Factory.Services);
         var recovered = Assert.Single(queued, e => e.ProductId == stockLevel.ProductId);
         Assert.Equal(7, recovered.QuantityOnHand);
         Assert.Equal(5, recovered.LowStockThreshold);
@@ -50,7 +59,11 @@ public class ReceiveTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsJsonAsync(RouteOf(StockLevelId.New()), new { quantity = 5 });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(new StockLevelId(TestIds.Next())), new { quantity = 5 });
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
@@ -63,7 +76,11 @@ public class ReceiveTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Factory.Services);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity });
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(await StockLevelTestData.LedgerOfAsync(Factory.Services, stockLevel.Id));
@@ -74,8 +91,61 @@ public class ReceiveTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var client = Factory.CreateClient();
 
-        var response = await client.PostAsJsonAsync(RouteOf(StockLevelId.New()), new { quantity = 5 });
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(new StockLevelId(TestIds.Next())), new { quantity = 5 });
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task Receive_StoreWithAWarehouseConnection_QueuesAPushOfItsStock()
+    {
+        var store = await StockPushTestData.SeedStoreAsync(Factory.Services);
+        var client = StockLevelTestData.AuthedClient(Factory);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(store.StockLevels.Single().Id), new { quantity = 5 });
+        }
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        var due = Assert.Single(await OutboxQueue.QueuedEventsAsync<StockPushDueIntegrationEvent>(Factory.Services));
+        Assert.Equal(store.Connection!.Id.Value, due.ConnectionId);
+    }
+
+    [Fact]
+    public async Task Receive_BeyondTheLargestQuantityAStockLevelCanHold_IsRefusedAndNothingChanges()
+    {
+        var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: int.MaxValue - 1);
+        var client = StockLevelTestData.AuthedClient(Factory);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 5 });
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(int.MaxValue - 1, (await StockLevelTestData.ReloadStockLevelAsync(Factory.Services, stockLevel.Id)).QuantityOnHand);
+        Assert.Empty(await StockLevelTestData.LedgerOfAsync(Factory.Services, stockLevel.Id));
+    }
+
+    [Fact]
+    public async Task Receive_BeyondTheLargestQuantityAStockLevelCanHold_DoesNotBlameMissingStock()
+    {
+        var stockLevel = await StockLevelTestData.SeedStockLevelAsync(Factory.Services, quantityOnHand: int.MaxValue - 1);
+        var client = StockLevelTestData.AuthedClient(Factory);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsJsonAsync(RouteOf(stockLevel.Id), new { quantity = 5 });
+        }
+
+        Assert.Contains("QuantityLimitExceeded", await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 }

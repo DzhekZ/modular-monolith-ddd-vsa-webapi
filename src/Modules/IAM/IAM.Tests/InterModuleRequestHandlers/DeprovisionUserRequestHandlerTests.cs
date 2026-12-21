@@ -2,6 +2,7 @@ using Common.Domain.StronglyTypedIds;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.IAM;
 using Common.Tests;
+using Common.Tests.Helpers;
 using IAM.Application.Keycloak;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -19,7 +20,10 @@ public class DeprovisionUserRequestHandlerTests(IntegrationTestWebAppFactory fac
         var phone = IamTestClient.NewPhoneNumber();
         var userId = await ProvisionAsync(phone);
 
-        await DeprovisionAsync(userId);
+        using (Act())
+        {
+            await DeprovisionAsync(userId);
+        }
 
         var adminClient = Scope.ServiceProvider.GetRequiredService<IKeycloakAdminClient>();
         Assert.Null(await adminClient.FindUserByUsernameAsync(phone, CancellationToken.None));
@@ -31,7 +35,11 @@ public class DeprovisionUserRequestHandlerTests(IntegrationTestWebAppFactory fac
         var userId = await ProvisionAsync(IamTestClient.NewPhoneNumber());
         await DeprovisionAsync(userId);
 
-        var exception = await Record.ExceptionAsync(() => DeprovisionAsync(userId));
+        Exception? exception;
+        using (Act())
+        {
+            exception = await Record.ExceptionAsync(() => DeprovisionAsync(userId));
+        }
 
         Assert.Null(exception);
     }
@@ -39,7 +47,7 @@ public class DeprovisionUserRequestHandlerTests(IntegrationTestWebAppFactory fac
     [Fact]
     public async Task DeprovisionUser_UserNeverExisted_IsSuccessful()
     {
-        var exception = await Record.ExceptionAsync(() => DeprovisionAsync(new ApplicationUserId(Guid.NewGuid())));
+        var exception = await Record.ExceptionAsync(() => DeprovisionAsync(new ApplicationUserId(TestIds.Next())));
 
         Assert.Null(exception);
     }
@@ -49,7 +57,7 @@ public class DeprovisionUserRequestHandlerTests(IntegrationTestWebAppFactory fac
         var client = Scope.ServiceProvider
             .GetRequiredService<IInterModuleRequestClient<ProvisionUserRequest, ProvisionUserResponse>>();
         var provisioned = await client.SendAsync(
-            ProvisionUserTestRequests.Create(Scope.ServiceProvider, $"{Guid.NewGuid():N}@example.com", phone, "A-Valid-Password-1"),
+            ProvisionUserTestRequests.Create(Scope.ServiceProvider, $"{TestIds.Token()}@example.com", phone, "A-Valid-Password-1"),
             CancellationToken.None);
 
         return provisioned.UserId!.Value;

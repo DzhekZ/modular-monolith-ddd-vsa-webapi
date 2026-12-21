@@ -5,8 +5,10 @@ using FluentValidation;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Notifications.Application.Email;
 using Notifications.Infrastructure.Email;
+using Notifications.Tests.Support;
 using Xunit;
 
 namespace Notifications.Tests.Email;
@@ -180,5 +182,50 @@ public sealed class EmailSetupTests
         services.AddEmailServices(configuration);
 
         Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(IEmailGateway));
+    }
+
+    [Fact]
+    public async Task AddEmailServices_NoProvider_RefusesEveryMessageAndLogsAWarning()
+    {
+        var services = new ServiceCollection();
+        using var log = new LogCapture();
+        services.AddLogging(logging => logging.AddProvider(log));
+        services.AddEmailServices(new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{nameof(EmailOptions)}:{nameof(EmailOptions.Provider)}"] = "None",
+            })
+            .Build());
+        await using var provider = services.BuildServiceProvider();
+
+        var result = await provider.GetRequiredService<IEmailGateway>().SendAsync(
+            new EmailMessage("someone@example.com", "subject", "<p>body</p>", "body"),
+            TestContext.Current.CancellationToken);
+
+        Assert.Equal(EmailErrors.ProviderUnavailable, result.Error);
+        Assert.Contains("EmailOptions:Provider is None", Assert.Single(log.Warnings), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_NoProviderInProductionWithoutCredentials_Valid()
+    {
+        var options = new EmailOptions
+        {
+            Provider = Enum.Parse<EmailProvider>("None"),
+            AttemptTimeoutSeconds = 0,
+            TotalRequestTimeoutSeconds = 0,
+            MaxRetryAttempts = 0,
+            MaxPerAddressPerDay = 0,
+            MaxPerDay = 0,
+            ThrottleCounterTtlHours = 25,
+            Templates = new EmailTemplatesOptions
+            {
+                Otp = { ["en"] = new EmailTemplate { Subject = "code {0}", HtmlBody = "<p>{0}</p>" } },
+            },
+        };
+
+        var result = new EmailOptionsValidator().Validate(BuildContext(options, Environments.Production));
+
+        Assert.True(result.IsValid);
     }
 }

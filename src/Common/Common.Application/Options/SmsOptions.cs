@@ -7,21 +7,27 @@ public enum SmsProvider
 {
     /// <summary>No-op, logs instead of sending. Non-production only.</summary>
     Dummy,
-    NetGsm
+    NetGsm,
+
+    /// <summary>The deployment offers no SMS: every send is refused.</summary>
+    None
 }
 
+/// <summary>The SMS provider, its credentials, timeouts, caps and templates.</summary>
 public class SmsOptions
 {
-    /// <summary>"Dummy" (non-production only, no-op) or "NetGsm".</summary>
+    /// <summary>"Dummy" (non-production only, no-op), "NetGsm" or "None" (no SMS at all).</summary>
     public required SmsProvider Provider { get; set; }
 
     /// <summary>NetGSM REST API base URL, e.g. https://api.netgsm.com.tr. Required when Provider is NetGsm.</summary>
     public string? BaseUrl { get; set; }
 
     /// <summary>NetGSM account user code. Required when Provider is NetGsm.</summary>
+    [SecretSetting]
     public string? UserCode { get; set; }
 
     /// <summary>NetGSM account password. Required when Provider is NetGsm.</summary>
+    [SecretSetting]
     public string? Password { get; set; }
 
     /// <summary>Approved NetGSM sender header (msgheader). Required when Provider is NetGsm.</summary>
@@ -82,13 +88,14 @@ public class SmsOptionsValidator : CustomValidator<SmsOptions>
 
         // DummySmsGateway is a no-op: OTPs and notifications are generated but never reach the user.
         // In Production that silently bricks every SMS flow, so fail fast until Provider is switched
-        // to NetGsm (with real credentials) below.
+        // to NetGsm (with real credentials) or None.
         RuleFor(o => o.Provider)
             .Must((_, provider, context) => !context.IsProduction() || provider != SmsProvider.Dummy)
             .WithMessage(
                 $"{nameof(SmsOptions)}.{nameof(SmsOptions.Provider)} is 'Dummy' in Production. Dummy SMS gateway is a no-op" +
                 ": OTPs and notifications would never reach users. " +
-                $"Set {nameof(SmsOptions.Provider)} to 'NetGsm' (with real credentials) before deploying.");
+                $"Set {nameof(SmsOptions.Provider)} to 'NetGsm' (with real credentials), or to 'None' " +
+                "if this deployment offers no SMS, before deploying.");
 
         When(o => o.Provider == SmsProvider.NetGsm, () =>
         {

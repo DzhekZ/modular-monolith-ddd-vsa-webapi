@@ -1,3 +1,4 @@
+using Common.Tests.Helpers;
 using System.Net;
 using System.Text;
 using Common.Application.Caching;
@@ -8,10 +9,13 @@ using IAM.Application.Keycloak;
 using IAM.Infrastructure.Auth.ApiKeys;
 using IAM.Infrastructure.InterModuleRequestHandlers;
 using IAM.Infrastructure.Keycloak;
+using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using NSubstitute;
 using Xunit;
 using ZiggyCreatures.Caching.Fusion;
+using ZiggyCreatures.Caching.Fusion.Serialization.SystemTextJson;
 
 namespace IAM.Tests.InterModuleRequestHandlers;
 
@@ -106,6 +110,32 @@ public sealed class GetUsersInRolePageCostTests : IDisposable
         Assert.Equal(_keycloak.RoleUsers[Role].Where(u => u.Enabled).Skip(4).Take(4).Select(u => u.Id), secondPage.Users.Select(u => u.Id));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task HandleAsync_TheMembersOfARole_AreKeptInMemoryAndNeverWrittenToOrReadFromTheDistributedCache(
+        bool hasIndirectHolders)
+    {
+        if (!hasIndirectHolders)
+        {
+            _keycloak.Composites.Clear();
+        }
+
+        // Stands in for Redis and records what reaches it.
+        var distributed = Substitute.For<IDistributedCache>();
+        distributed.GetAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Task.FromResult<byte[]?>(null));
+        _cache.SetupDistributedCache(distributed, new FusionCacheSystemTextJsonSerializer());
+        var handler = CreateHandler();
+
+        await handler.HandleAsync(new GetUsersInRolePageRequest(Role, 0, 4), CancellationToken.None);
+        await handler.HandleAsync(new GetUsersInRolePageRequest(Role, 4, 4), CancellationToken.None);
+
+        var keys = distributed.ReceivedCalls().Select(call => (string)call.GetArguments()[0]!).ToList();
+        // The role graph does go there, so the distributed cache is in use.
+        Assert.Contains(keys, key => key.EndsWith(CacheKeys.For.KeycloakRoleGraph, StringComparison.Ordinal));
+        Assert.DoesNotContain(keys, key => key.EndsWith(CacheKeys.For.KeycloakRoleMembers(Role), StringComparison.Ordinal));
+    }
+
     private static ApplicationUserId UserId(int n) => new(new Guid(n, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
 
     private static async Task<List<ApplicationUserId>> WalkAsync(
@@ -158,7 +188,7 @@ public sealed class GetUsersInRolePageCostTests : IDisposable
             Options.Create(new IdentitySchemeOptions { Scheme = IdentityScheme.PhoneNumber }),
             _cache,
             new ApiKeyTokenCache(),
-            TimeProvider.System,
+            new TestClock(),
             NullLogger<KeycloakAdminClient>.Instance);
 
         return new GetUsersInRolePageRequestHandler(adminClient, _cache, keycloakOptions);

@@ -2,9 +2,12 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
 using Inventory.Domain.StockReservations;
 using Inventory.Domain.WarehouseConnections;
+using Inventory.Infrastructure.Gateway;
+using Inventory.Infrastructure.Persistence;
 using Inventory.Tests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -30,7 +33,7 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     private async Task<StockReservation> SeedConnectedReservationAsync(
         WarehouseProvider provider = WarehouseProvider.JsonApi, bool deactivated = false, bool committed = false)
     {
-        var storeId = DefaultIdType.CreateVersion7();
+        var storeId = TestIds.Next();
         await WarehouseConnectionTestData.SeedAsync(Factory.Services, storeId, provider, deactivated);
         var productId = await WarehouseConnectionTestData.SeedProductOfStoreAsync(Factory.Services, storeId);
         return await WarehouseConnectionTestData.SeedReservationAsync(Factory.Services, productId, committed);
@@ -47,11 +50,17 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         factory.Warehouse.Responder = _ => FakeWarehouseHandler.Json(HttpStatusCode.OK, new { confirmationReference = "wh-ref-1" });
         var reservation = await SeedConnectedReservationAsync();
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
         Assert.Equal(ReservationStatus.Released, reloaded.Status);
+        Assert.Null(reloaded.LastReleaseAttemptReference);
+        Assert.Null(reloaded.LastReleaseAttemptOn);
         var sent = Assert.Single(factory.Warehouse.Requests);
         Assert.Equal(new Uri("https://warehouse.example-partner.local/api/releases"), sent.Uri);
         Assert.Equal($"Bearer {WarehouseConnectionTestData.ApiCredential}", sent.Authorization);
@@ -66,7 +75,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         factory.Warehouse.Responder = _ => FakeWarehouseHandler.Json(HttpStatusCode.OK, new { result = new { reference = "wh-ref-2" } });
         var reservation = await SeedConnectedReservationAsync(WarehouseProvider.FormApi);
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var sent = Assert.Single(factory.Warehouse.Requests);
@@ -83,7 +96,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var reservation = await SeedConnectedReservationAsync();
 
         var first = await ReleaseAsync(reservation);
-        var second = await ReleaseAsync(reservation);
+        HttpResponseMessage second;
+        using (Act())
+        {
+            second = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, first.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, second.StatusCode);
@@ -95,7 +112,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var reservation = await SeedConnectedReservationAsync(committed: true);
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Empty(factory.Warehouse.Requests);
@@ -106,7 +127,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var reservation = await SeedConnectedReservationAsync(deactivated: true);
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -121,7 +146,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         factory.Warehouse.Responder = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError);
         var reservation = await SeedConnectedReservationAsync();
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -141,7 +170,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         };
         var reservation = await SeedConnectedReservationAsync();
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -154,7 +187,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         factory.Warehouse.Responder = _ => throw new HttpRequestException("Connection reset by peer.");
         var reservation = await SeedConnectedReservationAsync();
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
         var again = await ReleaseAsync(reservation);
 
         Assert.Equal(HttpStatusCode.GatewayTimeout, response.StatusCode);
@@ -167,13 +204,14 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     }
 
     /// <summary>Plays the warehouse webhook that lands while the release call is in flight and turns the reservation read-only.</summary>
-    private async Task TurnReadOnlyWhileTheProviderIsCalledAsync(StockReservationId id)
+    private Task TurnReadOnlyWhileTheProviderIsCalledAsync(StockReservationId id)
     {
-        await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
-        var reservation = await db.StockReservations.SingleAsync(r => r.Id == id);
-        reservation.RecordUnrecognizedProviderStatus("partially_picked", DateTimeOffset.UtcNow);
-        await db.SaveChangesAsync();
+        return WriteAsAnotherProcessAsync(
+            $"""
+             UPDATE "Inventory"."StockReservations"
+             SET "IsReadOnly" = TRUE, "ProviderStatus" = {(int)ReservationStatus.Unknown}, "Version" = "Version" + 1
+             WHERE "Id" = {id.Value}
+             """);
     }
 
     [Fact]
@@ -186,7 +224,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
             return FakeWarehouseHandler.Json(HttpStatusCode.OK, new { confirmationReference = "wh-ref-1" });
         };
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -207,7 +249,11 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
             return FakeWarehouseHandler.Json(HttpStatusCode.OK, new { confirmationReference = "wh-ref-1" });
         };
 
-        var response = await ReleaseAsync(reservation);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await ReleaseAsync(reservation);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
@@ -216,12 +262,134 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     }
 
     /// <summary>Plays the warehouse webhook that reports the same release while the release call is in flight.</summary>
-    private async Task ReleaseWhileTheProviderIsCalledAsync(StockReservationId id)
+    private Task ReleaseWhileTheProviderIsCalledAsync(StockReservationId id)
+    {
+        return WriteAsAnotherProcessAsync(
+            $"""
+             UPDATE "Inventory"."StockReservations"
+             SET "Status" = {(int)ReservationStatus.Released}, "Version" = "Version" + 1
+             WHERE "Id" = {id.Value}
+             """);
+    }
+
+    /// <summary>What another process writes while an act runs is no part of its scenario. Raw SQL stays out of the record.</summary>
+    private async Task WriteAsAnotherProcessAsync(FormattableString sql)
     {
         await using var scope = Factory.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<IInventoryDbContext>();
-        var reservation = await db.StockReservations.SingleAsync(r => r.Id == id);
-        reservation.ReceiveProviderStatus(ReservationStatus.Released, null, DateTimeOffset.UtcNow);
-        await db.SaveChangesAsync();
+        var context = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
+
+        Assert.Equal(1, await context.Database.ExecuteSqlAsync(sql));
+    }
+
+    // The warehouse's answers and the connection's own refusals that leave the reservation as it was.
+
+    private async Task<HttpResponseMessage> ReleaseActedAsync(StockReservation reservation)
+    {
+        using (Act())
+        {
+            return await ReleaseAsync(reservation);
+        }
+    }
+
+    private async Task AssertStillActiveWithoutAMarkerAsync(StockReservation reservation)
+    {
+        var reloaded = await WarehouseConnectionTestData.ReloadReservationAsync(Factory.Services, reservation.Id);
+        Assert.Equal(ReservationStatus.Active, reloaded.Status);
+        Assert.Null(reloaded.LastReleaseAttemptReference);
+    }
+
+    private static async Task AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string errorKey)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Contains(errorKey, await response.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Release_AgainWhileTheFirstAttemptIsUnanswered_IsRefusedAsAmbiguousWithoutASecondCall()
+    {
+        var reservation = await SeedConnectedReservationAsync();
+        factory.Warehouse.Responder = _ => throw new HttpRequestException("Connection reset by peer.");
+        await ReleaseAsync(reservation);
+        factory.Warehouse.Reset();
+
+        var response = await ReleaseActedAsync(reservation);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadRequest, "AmbiguousPriorAttempt");
+        Assert.Empty(factory.Warehouse.Requests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "WarehouseGatewayEndpointNotFound")]
+    [InlineData(HttpStatusCode.OK, "WarehouseGatewayMalformedResponse")] // an answer without a reference
+    public async Task Release_AnswerThatCannotBeUsed_ReturnsBadGatewayAndAbandonsTheMarker(HttpStatusCode answer, string errorKey)
+    {
+        var reservation = await SeedConnectedReservationAsync();
+        factory.Warehouse.Responder = _ => new HttpResponseMessage(answer);
+
+        var response = await ReleaseActedAsync(reservation);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadGateway, errorKey);
+        await AssertStillActiveWithoutAMarkerAsync(reservation);
+    }
+
+    [Fact]
+    public async Task Release_WarehouseAddressRefusedAtConnect_ReturnsBadGatewayAndAbandonsTheMarker()
+    {
+        var reservation = await SeedConnectedReservationAsync();
+        factory.Warehouse.Responder = _ => throw new HttpRequestException(
+            "Refused.", WarehouseAddressRefusedException.ForHost("warehouse.internal"));
+
+        var response = await ReleaseActedAsync(reservation);
+
+        await AssertProblemAsync(response, HttpStatusCode.BadGateway, "WarehouseGatewayAddressNotAllowed");
+        await AssertStillActiveWithoutAMarkerAsync(reservation);
+    }
+
+    [Fact]
+    public async Task Release_OpenCircuitOfTheConnection_ReturnsServiceUnavailableWithoutACallAndAbandonsTheMarker()
+    {
+        var (connection, reservation) = await WarehouseConnectionTestData.SeedConnectedReservationAsync(Factory.Services);
+        factory.Warehouse.Responder = _ => new HttpResponseMessage(HttpStatusCode.InternalServerError);
+        await WarehouseConnectionTestData.TripCircuitAsync(Factory.Services, connection);
+        factory.Warehouse.Reset();
+
+        var response = await ReleaseActedAsync(reservation);
+
+        await AssertProblemAsync(response, HttpStatusCode.ServiceUnavailable, "WarehouseGatewayCircuitOpen");
+        Assert.Empty(factory.Warehouse.Requests);
+        await AssertStillActiveWithoutAMarkerAsync(reservation);
+    }
+
+    [Fact]
+    public async Task Release_CredentialSealedUnderAnUnknownKey_ReturnsConflictAndLeavesNoMarker()
+    {
+        var (connection, reservation) = await WarehouseConnectionTestData.SeedConnectedReservationAsync(Factory.Services);
+        await WarehouseConnectionTestData.SealCredentialUnderAsync(Factory.Services, connection.Id, WarehouseSecretKeys.Stranger);
+
+        var response = await ReleaseActedAsync(reservation);
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "WarehouseCredentialUnreadable");
+        Assert.Empty(factory.Warehouse.Requests);
+        await AssertStillActiveWithoutAMarkerAsync(reservation);
+    }
+
+    [Fact]
+    public async Task Release_DummyConnectionOnAProductionHost_ReturnsConflictAndLeavesNoMarker()
+    {
+        var reservation = await SeedConnectedReservationAsync(WarehouseProvider.Dummy);
+        factory.ActsAsProduction = true;
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await ReleaseActedAsync(reservation);
+        }
+        finally
+        {
+            factory.ActsAsProduction = false;
+        }
+
+        await AssertProblemAsync(response, HttpStatusCode.Conflict, "WarehouseDummyProviderNotAllowedInProduction");
+        await AssertStillActiveWithoutAMarkerAsync(reservation);
     }
 }

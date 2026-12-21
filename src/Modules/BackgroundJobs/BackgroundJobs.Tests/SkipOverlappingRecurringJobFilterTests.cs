@@ -1,5 +1,6 @@
 using System.Diagnostics.Metrics;
 using BackgroundJobs.Telemetry;
+using Common.Tests.Helpers;
 using Hangfire;
 using Hangfire.Common;
 using Hangfire.Server;
@@ -22,7 +23,7 @@ public class SkipOverlappingRecurringJobFilterTests
         _connection.GetJobParameter("job-1", "RecurringJobId")
             .Returns(recurringJobId is null ? null : SerializationHelper.Serialize(recurringJobId, SerializationOption.User));
 
-        var backgroundJob = new BackgroundJob("job-1", Job.FromExpression(() => JobTargets.DummyMethod()), DateTime.UtcNow);
+        var backgroundJob = new BackgroundJob("job-1", Job.FromExpression(() => JobTargets.DummyMethod()), TestClock.Start.UtcDateTime);
         return new PerformContext(Substitute.For<JobStorage>(), _connection, backgroundJob, Substitute.For<IJobCancellationToken>());
     }
 
@@ -97,7 +98,7 @@ public class SkipOverlappingRecurringJobFilterTests
         var context = ContextFor("sweep");
         context.Items[SkipOverlappingRecurringJobFilter.SkippedItemKey] = true;
 
-        new JobMetricsFilter().OnPerformed(new PerformedContext(context, null, true, null));
+        new JobMetricsFilter(NullLogger<JobMetricsFilter>.Instance).OnPerformed(new PerformedContext(context, null, true, null));
 
         Assert.Equal(["skipped"], outcomes);
     }

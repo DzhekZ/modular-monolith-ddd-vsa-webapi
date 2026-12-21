@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Common.Tests;
+using IAM.Domain.Errors;
 using IAM.Endpoints.Tokens.VersionNeutral.Refresh;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -13,11 +14,32 @@ namespace IAM.Tests.Endpoints.Tokens;
 public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegrationTest(factory)
 {
     [Fact]
+    public async Task Refresh_IdentityProviderDown_Returns502AndTheTokenStillWorksAfterwards()
+    {
+        var login = await IamTestClient.LoginByPhoneAsync(Factory, SeedUsers.BasicPhone);
+        FaultInjectingKeycloakTokenClient.RefuseNext(login.RefreshToken, IdentityErrors.IdentityProviderUnavailable);
+
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await RefreshRawAsync(login.RefreshToken);
+        }
+
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal("IdentityProviderUnavailable", await IamTestClient.ReadErrorKeyAsync(response));
+        Assert.Equal(login.SessionId, (await RefreshAsync(login.RefreshToken)).SessionId);
+    }
+
+    [Fact]
     public async Task Refresh_ValidToken_RotatesAndKeepsSession()
     {
         var login = await IamTestClient.LoginByPhoneAsync(Factory, SeedUsers.BasicPhone);
 
-        var refreshed = await RefreshAsync(login.RefreshToken);
+        TokenPair refreshed;
+        using (Act())
+        {
+            refreshed = await RefreshAsync(login.RefreshToken);
+        }
 
         Assert.NotEqual(login.RefreshToken, refreshed.RefreshToken);
         Assert.NotEqual(login.AccessToken, refreshed.AccessToken);
@@ -29,7 +51,11 @@ public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var login = await IamTestClient.LoginByEmailAsync(Factory, SeedUsers.StaffEmail, SeedUsers.StaffPassword);
 
-        var refreshed = await RefreshAsync(login.RefreshToken);
+        TokenPair refreshed;
+        using (Act())
+        {
+            refreshed = await RefreshAsync(login.RefreshToken);
+        }
 
         Assert.Equal(login.SessionId, refreshed.SessionId);
     }
@@ -41,7 +67,11 @@ public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var first = await RefreshAsync(login.RefreshToken);
 
         // refreshTokenMaxReuse = 1: a client whose response got lost may retry the same token once.
-        var retry = await RefreshAsync(login.RefreshToken);
+        TokenPair retry;
+        using (Act())
+        {
+            retry = await RefreshAsync(login.RefreshToken);
+        }
 
         Assert.Equal(login.SessionId, retry.SessionId);
         Assert.NotEqual(first.RefreshToken, retry.RefreshToken);
@@ -56,7 +86,11 @@ public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         var latest = await RefreshAsync(login.RefreshToken);
 
         // Third use of the same token exceeds the tolerance: Keycloak reports reuse, the API treats it as theft.
-        using var replay = await RefreshRawAsync(login.RefreshToken);
+        HttpResponseMessage replay;
+        using (Act())
+        {
+            replay = await RefreshRawAsync(login.RefreshToken);
+        }
         Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
 
         // The thief's (or victim's) most recent token is dead too, and the session is gone from Keycloak.
@@ -82,7 +116,11 @@ public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     [Fact]
     public async Task Refresh_GarbageToken_Returns401()
     {
-        using var response = await RefreshRawAsync("not-a-jwt");
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await RefreshRawAsync("not-a-jwt");
+        }
 
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
@@ -90,7 +128,11 @@ public class RefreshTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     [Fact]
     public async Task Refresh_EmptyToken_Returns400()
     {
-        using var response = await RefreshRawAsync(string.Empty);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await RefreshRawAsync(string.Empty);
+        }
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }

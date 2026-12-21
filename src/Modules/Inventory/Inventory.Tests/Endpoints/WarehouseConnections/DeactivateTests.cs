@@ -1,5 +1,6 @@
 using System.Net;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Inventory.Domain.WarehouseConnections;
 using Inventory.Tests.Support;
 using Xunit;
@@ -17,7 +18,11 @@ public class DeactivateTests(IntegrationTestWebAppFactory factory) : BaseIntegra
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Factory.Services);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsync(RouteOf(connection.Id), null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsync(RouteOf(connection.Id), null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         var stored = await WarehouseConnectionTestData.ReloadAsync(Factory.Services, connection.Id);
@@ -30,7 +35,11 @@ public class DeactivateTests(IntegrationTestWebAppFactory factory) : BaseIntegra
         var (connection, _) = await WarehouseConnectionTestData.SeedAsync(Factory.Services, deactivated: true);
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsync(RouteOf(connection.Id), null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsync(RouteOf(connection.Id), null);
+        }
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
@@ -40,7 +49,11 @@ public class DeactivateTests(IntegrationTestWebAppFactory factory) : BaseIntegra
     {
         var client = StockLevelTestData.AuthedClient(Factory);
 
-        var response = await client.PostAsync(RouteOf(WarehouseConnectionId.New()), null);
+        HttpResponseMessage response;
+        using (Act())
+        {
+            response = await client.PostAsync(RouteOf(new WarehouseConnectionId(TestIds.Next())), null);
+        }
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }

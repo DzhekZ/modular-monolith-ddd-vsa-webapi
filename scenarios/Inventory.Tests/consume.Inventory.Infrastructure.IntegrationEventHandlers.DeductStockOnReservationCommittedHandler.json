@@ -1,0 +1,106 @@
+{
+  "entry": "consume Inventory.Infrastructure.IntegrationEventHandlers.DeductStockOnReservationCommittedHandler",
+  "scenarios": [
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_CommittedReservation_TakesTheQuantityOutAndAppendsAMovementWithoutAnActingUser",
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=ReservationCommitted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_CrossingTheThreshold_QueuesTheCrossedIntegrationEventInTheSameTransaction",
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=ReservationCommitted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent",
+        "StockLevel:V1StockLowThresholdCrossedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockLowThresholdCrossedIntegrationEvent"
+      ],
+      "outboundCalls": []
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_EventCarryingNoQuantity_IsAcknowledgedWithoutEffect",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "QuantityMustBePositive"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_MoreThanOnHand_IsAcknowledgedWithoutEffect",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "InsufficientStock"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_NoStockLevelForTheProduct_IsAcknowledgedWithoutEffect",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "NotFound"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_ReservationThatCannotBeDeducted_IsLoggedWithItsReasonAndAcknowledged",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "InsufficientStock"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_SameEventTwiceWithCacheEvicted_DeductsOnce",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "ReservationAlreadyDeducted"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_SameReservationUnderTwoMessageIds_DeductsOnce",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [],
+      "refusals": [
+        "ReservationAlreadyDeducted"
+      ]
+    },
+    {
+      "test": "Inventory.Tests.IntegrationEventHandlers.DeductStockOnReservationCommittedTests.Deduct_StoreWithAWarehouseConnection_QueuesAPushOfItsStock",
+      "rows": [
+        "StockLevel Modified: LastMovementSequence, QuantityOnHand",
+        "StockMovement Added: Type=ReservationCommitted"
+      ],
+      "domainEvents": [
+        "StockLevel:V1StockQuantityChangedDomainEvent"
+      ],
+      "integrationEvents": [
+        "StockPushDueIntegrationEvent"
+      ],
+      "outboundCalls": []
+    }
+  ]
+}

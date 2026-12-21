@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using Bogus;
 using Common.Application.Pagination;
 using Common.Domain.StronglyTypedIds;
 using Common.Tests;
+using Common.Tests.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Products.Application.Persistence;
@@ -19,26 +19,24 @@ namespace Products.Tests.Endpoints.Products;
 [Collection("IntegrationTestCollection")]
 public class MultilingualSearchTests : BaseIntegrationTest
 {
-    private readonly Faker _faker = new();
-
     public MultilingualSearchTests(IntegrationTestWebAppFactory factory) : base(factory)
     {
     }
 
     // Seeds a product directly via the DbContext under the given UI culture so the
     // ApplySearchLanguageInterceptor stamps the matching per-row search Language.
-    private async Task<DomainProduct> SeedProductAsync(
+    private static async Task<DomainProduct> SeedProductAsync(
         IProductsDbContext db, string name, string description, string culture)
     {
         var previous = CultureInfo.CurrentUICulture;
         CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(culture);
         try
         {
-            var ownerId = new ApplicationUserId(Guid.NewGuid());
-            var store = Store.Create(ownerId, _faker.Company.CompanyName(), _faker.Lorem.Sentence(),
-                _faker.Address.FullAddress());
-            var template = ProductTemplate.Create(_faker.Company.CompanyName(), _faker.Commerce.ProductName(),
-                _faker.Commerce.Color());
+            var ownerId = new ApplicationUserId(TestIds.Next());
+            var store = Store.Create(ownerId, TestData.CompanyName(), TestData.Sentence(),
+                TestData.FullAddress());
+            var template = ProductTemplate.Create(TestData.CompanyName(), TestData.ProductName(),
+                TestData.Color());
             var product = DomainProduct.Create(store.Id, template.Id, name, description, 10, 100m);
             store.AddProduct(product);
 
@@ -86,7 +84,11 @@ public class MultilingualSearchTests : BaseIntegrationTest
         var client = CreateClient("tr");
 
         // ASCII "kosu" must fold to the accented stored "Koşu" via simple_unaccent.
-        var result = await SearchAsync(client, "kosu");
+        PaginationResponse<Response> result;
+        using (Act())
+        {
+            result = await SearchAsync(client, "kosu");
+        }
 
         Assert.Equal(1, result.TotalCount);
         Assert.Equal("Koşu Ayakkabısı", result.Data.First().Name);
@@ -101,7 +103,11 @@ public class MultilingualSearchTests : BaseIntegrationTest
         var client = CreateClient("tr");
 
         // Accented "Çetin" must fold to the ASCII stored "Cetin".
-        var result = await SearchAsync(client, "Çetin");
+        PaginationResponse<Response> result;
+        using (Act())
+        {
+            result = await SearchAsync(client, "Çetin");
+        }
 
         Assert.Equal(1, result.TotalCount);
         Assert.Equal("Cetin Marka", result.Data.First().Name);
@@ -116,7 +122,11 @@ public class MultilingualSearchTests : BaseIntegrationTest
 
         // Searched by an English-locale user.
         var client = CreateClient("en");
-        var result = await SearchAsync(client, "Zphqx");
+        PaginationResponse<Response> result;
+        using (Act())
+        {
+            result = await SearchAsync(client, "Zphqx");
+        }
 
         Assert.Equal(1, result.TotalCount);
         Assert.Equal("Zphqx Brand", result.Data.First().Name);
@@ -133,7 +143,11 @@ public class MultilingualSearchTests : BaseIntegrationTest
         var client = CreateClient("en");
 
         // "runs" stems to "run" only through english_unaccent: the prose layer, not the simple universal layer.
-        var result = await SearchAsync(client, "runs");
+        PaginationResponse<Response> result;
+        using (Act())
+        {
+            result = await SearchAsync(client, "runs");
+        }
 
         Assert.Equal(1, result.TotalCount);
         Assert.Equal("Qwsxedc Item", result.Data.First().Name);
@@ -149,7 +163,11 @@ public class MultilingualSearchTests : BaseIntegrationTest
         await SeedProductAsync(db, name: "Ordinary Edition", description: "a zenithify finish", culture: "en");
 
         var client = CreateClient("en");
-        var result = await SearchAsync(client, "zenithify");
+        PaginationResponse<Response> result;
+        using (Act())
+        {
+            result = await SearchAsync(client, "zenithify");
+        }
 
         Assert.Equal(2, result.TotalCount);
         Assert.Equal("Zenithify Edition", result.Data.First().Name);

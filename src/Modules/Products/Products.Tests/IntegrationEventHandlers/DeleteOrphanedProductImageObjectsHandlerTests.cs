@@ -2,6 +2,7 @@ using Common.Application.Options;
 using Common.Application.Persistence.Inbox;
 using Common.Application.Storage;
 using Common.IntegrationEvents;
+using Common.Tests.Helpers;
 using MassTransit;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,7 +22,7 @@ public class DeleteOrphanedProductImageObjectsHandlerTests(IntegrationTestWebApp
 
     private static ProductImageObjectsOrphanedIntegrationEvent NewEvent(params string[] keys)
     {
-        return new ProductImageObjectsOrphanedIntegrationEvent(Guid.NewGuid(), keys);
+        return new ProductImageObjectsOrphanedIntegrationEvent(TestIds.Next(), keys);
     }
 
     private async Task StoreAsync(params string[] keys)
@@ -46,8 +47,11 @@ public class DeleteOrphanedProductImageObjectsHandlerTests(IntegrationTestWebApp
     {
         await StoreAsync([.. Keys, "products/other/images/c.png"]);
 
-        await ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
-            Factory.Services, NewEvent(Keys));
+        using (Act())
+        {
+            await ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
+                Factory.Services, NewEvent(Keys));
+        }
 
         Assert.Equal(["products/other/images/c.png"], PublicStore.Keys);
     }
@@ -63,8 +67,11 @@ public class DeleteOrphanedProductImageObjectsHandlerTests(IntegrationTestWebApp
         await Db.SaveChangesAsync();
         await StoreAsync(Keys);
 
-        await ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
-            Factory.Services, NewEvent(Keys));
+        using (Act())
+        {
+            await ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
+                Factory.Services, NewEvent(Keys));
+        }
 
         Assert.Equal([reused], PublicStore.Keys);
     }
@@ -72,9 +79,13 @@ public class DeleteOrphanedProductImageObjectsHandlerTests(IntegrationTestWebApp
     [Fact]
     public async Task Consume_ObjectsAlreadyGone_Succeeds()
     {
-        var exception = await Record.ExceptionAsync(() =>
-            ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
-                Factory.Services, NewEvent(Keys)));
+        Exception? exception;
+        using (Act())
+        {
+            exception = await Record.ExceptionAsync(() =>
+                ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
+                    Factory.Services, NewEvent(Keys)));
+        }
 
         Assert.Null(exception);
     }
@@ -89,9 +100,13 @@ public class DeleteOrphanedProductImageObjectsHandlerTests(IntegrationTestWebApp
         await StoreAsync("products/lamp/images/new.png");
         await ConsumerHarness.ForgetAsync<DeleteOrphanedProductImageObjectsHandler>(Factory.Services, @event);
 
-        var exception = await Record.ExceptionAsync(() =>
-            ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
-                Factory.Services, @event));
+        Exception? exception;
+        using (Act())
+        {
+            exception = await Record.ExceptionAsync(() =>
+                ConsumerHarness.DeliverAsync<DeleteOrphanedProductImageObjectsHandler, ProductImageObjectsOrphanedIntegrationEvent>(
+                    Factory.Services, @event));
+        }
 
         Assert.Null(exception);
         Assert.Equal(["products/lamp/images/new.png"], PublicStore.Keys);

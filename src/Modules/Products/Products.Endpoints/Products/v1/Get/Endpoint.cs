@@ -22,8 +22,7 @@ internal static class Endpoint
             .MapGet("{id}", GetProductAsync)
             .WithDescription("Get Product.")
             .RequireScope(KeycloakScopes.Products.View)
-            .TransformResultTo<Response>()
-            .Produces<Response>();
+            .TransformResultTo<Response>();
     }
 
     private static async Task<Result<Response>> GetProductAsync(
@@ -78,7 +77,8 @@ internal static class Endpoint
         {
             return await stockLevelClient.SendAsync(new GetStockLevelRequest(productId), cancellationToken);
         }
-        catch (RequestTimeoutException)
+        // A timeout when nothing answers, a fault when the handler fails.
+        catch (RequestException)
         {
             return new GetStockLevelResponse(0, 0);
         }
