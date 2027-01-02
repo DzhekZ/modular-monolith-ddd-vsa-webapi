@@ -34,7 +34,7 @@ public sealed class NotifyRoleOnCriticalAlertRaisedHandlerTests(NotificationsTes
         var db = Scope.ServiceProvider.GetRequiredService<INotificationsDbContext>();
         foreach (var email in emails)
         {
-            db.AlertRecipients.Add(AlertRecipient.Create(new ApplicationUserId(TestIds.Next()), email, HostNow));
+            db.AlertRecipients.Add(AlertRecipient.Create(new ApplicationUserId(TestIds.Next()), AlertContact.Of(email, null)!, HostNow));
         }
 
         await db.SaveChangesAsync();
@@ -131,10 +131,12 @@ public sealed class NotifyRoleOnCriticalAlertRaisedHandlerTests(NotificationsTes
     [Theory]
     [InlineData(nameof(EmailErrors.ProviderUnavailable))]
     [InlineData(nameof(EmailErrors.Rejected))]
+    [InlineData(nameof(EmailErrors.OutcomeUnknown))]
     public async Task Consume_TheProviderFailsOneEmail_StillSendsToTheOtherRecipientAndDoesNotThrow(string failure)
     {
         await SeedRecipientsAsync("bad@example.com", "good@example.com");
-        var error = failure == EmailErrors.Rejected.Key ? EmailErrors.Rejected : EmailErrors.ProviderUnavailable;
+        Error[] failures = [EmailErrors.ProviderUnavailable, EmailErrors.Rejected, EmailErrors.OutcomeUnknown];
+        var error = failures.Single(known => known.Key == failure);
         EmailGateway.SendAsync(Arg.Is<EmailMessage>(m => m.To == "bad@example.com"), Arg.Any<CancellationToken>()).Returns(error);
 
         using (Act())
@@ -159,6 +161,23 @@ public sealed class NotifyRoleOnCriticalAlertRaisedHandlerTests(NotificationsTes
         }
 
         await EmailGateway.Received(1).SendAsync(Arg.Is<EmailMessage>(m => m.To == "good@example.com"), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Consume_RecipientWithOnlyAPhoneNumber_IsNotEmailed()
+    {
+        await SeedRecipientsAsync("one@example.com");
+        var db = Scope.ServiceProvider.GetRequiredService<INotificationsDbContext>();
+        db.AlertRecipients.Add(AlertRecipient.Create(new ApplicationUserId(TestIds.Next()), AlertContact.Of(null, "905550000001")!, HostNow));
+        await db.SaveChangesAsync();
+
+        using (Act())
+        {
+            await DeliverAsync(Alert());
+        }
+
+        await EmailGateway.Received(1).SendAsync(Arg.Any<EmailMessage>(), Arg.Any<CancellationToken>());
+        await EmailGateway.Received(1).SendAsync(Arg.Is<EmailMessage>(m => m.To == "one@example.com"), Arg.Any<CancellationToken>());
     }
 
     [Fact]

@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Common.Infrastructure.Outbound;
 using Common.Tests;
 using Common.Tests.Helpers;
 using Inventory.Application.Persistence;
@@ -278,7 +280,8 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
         await using var scope = Factory.Services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
 
-        Assert.Equal(1, await context.Database.ExecuteSqlAsync(sql));
+        Assert.Equal(1, await context.Database.ExecuteSqlAsync(
+            FormattableStringFactory.Create("-- another process\n" + sql.Format, sql.GetArguments()!)));
     }
 
     // The warehouse's answers and the connection's own refusals that leave the reservation as it was.
@@ -337,7 +340,7 @@ public class ReleaseTests(IntegrationTestWebAppFactory factory) : BaseIntegratio
     {
         var reservation = await SeedConnectedReservationAsync();
         factory.Warehouse.Responder = _ => throw new HttpRequestException(
-            "Refused.", WarehouseAddressRefusedException.ForHost("warehouse.internal"));
+            "Refused.", OutboundAddressRefusedException.ForHost("warehouse.internal"));
 
         var response = await ReleaseActedAsync(reservation);
 

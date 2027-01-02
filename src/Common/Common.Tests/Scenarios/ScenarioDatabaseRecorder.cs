@@ -12,7 +12,9 @@ internal sealed class ScenarioDatabaseRecorder
         [
             new ScenarioSaveInterceptor(log, pending),
             new ScenarioBulkInterceptor(log, pending),
-            new ScenarioTransactionInterceptor(pending)
+            new ScenarioOutboxInterceptor(log, pending),
+            new ScenarioTransactionInterceptor(pending),
+            new ScenarioQueryTagInterceptor(log)
         ];
     }
 

@@ -6,6 +6,7 @@ internal sealed record AuthorizationMatrix(
     MatrixSources Sources,
     IReadOnlyList<RoleEntry> Roles,
     IReadOnlyList<ScopeEntry> Scopes,
+    IReadOnlyList<RequirementEntry> Requirements,
     IReadOnlyList<RouteRef> AnonymousRoutes,
     IReadOnlyList<RouteRef> RoutesWithoutScope);
 
@@ -18,14 +19,16 @@ internal sealed record MatrixSources(string OpenApi, string Realm, string Client
 internal sealed record RoleEntry(string Name, string? Description, IReadOnlyList<string> Includes);
 
 /// <param name="DeclaredInRealm">False when a route asks for the scope and no resource of the realm declares it: nobody is let in.</param>
-/// <param name="Routes">The routes that ask for the scope. Empty for a scope that is enforced outside the endpoints.</param>
+/// <param name="Routes">
+///     The routes that ask for the scope, also when another one would do. Empty for a scope that is enforced outside the endpoints.
+/// </param>
 internal sealed record ScopeEntry(
     string Scope,
     string? Resource,
     bool DeclaredInRealm,
     IReadOnlyList<PermissionEntry> Permissions,
     HeldBy HeldBy,
-    IReadOnlyList<RouteRef> Routes);
+    IReadOnlyList<ScopeRoute> Routes);
 
 internal sealed record PermissionEntry(string Name, string DecisionStrategy, IReadOnlyList<string> Policies);
 
@@ -34,4 +37,12 @@ internal sealed record PermissionEntry(string Name, string DecisionStrategy, IRe
 /// <param name="Clients">Machine clients named by a policy.</param>
 internal sealed record HeldBy(IReadOnlyList<string> RealmRoles, bool ApiKey, IReadOnlyList<string> Clients);
 
+/// <summary>Something routes ask beside a scope, a feature flag for instance, and the routes that are closed without it.</summary>
+internal sealed record RequirementEntry(string Kind, string Value, IReadOnlyList<RouteRef> Routes);
+
 internal sealed record RouteRef(string Method, string Path);
+
+/// <param name="TogetherWith">
+///     Left out when the scope opens the route on its own. Otherwise a caller needs every scope of one of these lists as well.
+/// </param>
+internal sealed record ScopeRoute(string Method, string Path, IReadOnlyList<IReadOnlyList<string>>? TogetherWith);

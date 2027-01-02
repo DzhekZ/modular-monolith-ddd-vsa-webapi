@@ -1,17 +1,21 @@
 using System.Collections.Concurrent;
 using Common.Domain.ResultMonad;
 using Common.Domain.StronglyTypedIds;
+using Common.Infrastructure.Resiliency;
 using Common.Tests;
 using IAM.Application.Captcha.Services;
 using IAM.Application.Keycloak;
 using IAM.Domain.Errors;
 using IAM.Infrastructure.Captcha.Services;
+using IAM.Tests.Endpoints.ApiKeys;
+using IAM.Tests.Keycloak;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Notifications.Application.Email;
 using Notifications.Application.Sms;
+using Polly.Timeout;
 
 namespace IAM.Tests;
 
@@ -83,6 +87,8 @@ public class IntegrationTestWebAppFactory : IntegrationTestFactory
             services.Decorate<IEmailGateway, FaultInjectingEmailGateway>();
             services.Decorate<IKeycloakTokenClient, FaultInjectingKeycloakTokenClient>();
             services.Decorate<IKeycloakAdminClient, FaultInjectingKeycloakAdminClient>();
+            SilentKeycloak.AddTo(services);
+            services.AddSingleton<IStartupFilter, RoutesThatAskTwice>();
         });
     }
 }
@@ -97,6 +103,7 @@ internal sealed class FaultInjectingKeycloakAdminClient(IKeycloakAdminClient inn
     private static readonly ConcurrentDictionary<string, byte> PhonesToFailRoleAssignmentFor = new();
     private static readonly ConcurrentDictionary<ApplicationUserId, byte> UserIdsPendingRoleAssignmentFailure = new();
     private static readonly ConcurrentDictionary<string, Error> UsernamesToRefuseCreationFor = new();
+    private static readonly ConcurrentDictionary<string, Exception> SessionsToFailRevocationOf = new();
 
     public static void FailNextRoleAssignmentFor(string username)
     {
@@ -111,6 +118,11 @@ internal sealed class FaultInjectingKeycloakAdminClient(IKeycloakAdminClient inn
     public static void RefuseNextCreationOf(string username, Error error)
     {
         UsernamesToRefuseCreationFor[username] = error;
+    }
+
+    public static void FailNextRevocationOf(string sessionId, Exception failure)
+    {
+        SessionsToFailRevocationOf[sessionId] = failure;
     }
 
     public async Task<Result<ApplicationUserId>> CreateUserAsync(CreateKeycloakUser user, CancellationToken cancellationToken)
@@ -132,7 +144,8 @@ internal sealed class FaultInjectingKeycloakAdminClient(IKeycloakAdminClient inn
     public Task<Result> AssignRealmRoleAsync(ApplicationUserId userId, string roleName, CancellationToken cancellationToken)
     {
         return UserIdsPendingRoleAssignmentFailure.TryRemove(userId, out _)
-            ? Task.FromResult<Result>(IdentityErrors.IdentityProviderUnavailable)
+            ? Task.FromException<Result>(new DependencyOutageException(
+                IdentityErrors.IdentityProviderUnavailable, new TimeoutRejectedException("no answer in time")))
             : inner.AssignRealmRoleAsync(userId, roleName, cancellationToken);
     }
 
@@ -198,7 +211,9 @@ internal sealed class FaultInjectingKeycloakAdminClient(IKeycloakAdminClient inn
 
     public Task DeleteSessionAsync(string sessionId, CancellationToken cancellationToken)
     {
-        return inner.DeleteSessionAsync(sessionId, cancellationToken);
+        return SessionsToFailRevocationOf.TryRemove(sessionId, out var failure)
+            ? Task.FromException(failure)
+            : inner.DeleteSessionAsync(sessionId, cancellationToken);
     }
 
     public Task LogoutUserAsync(ApplicationUserId userId, CancellationToken cancellationToken)

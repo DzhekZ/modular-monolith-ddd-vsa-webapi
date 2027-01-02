@@ -144,7 +144,41 @@ public sealed class AuthorizationMatrixGeneratorTests : IDisposable
 
         Assert.Equal("orders", read.Resource);
         Assert.True(read.DeclaredInRealm);
-        Assert.Equal([new RouteRef("GET", "/orders")], read.Routes);
+        Assert.Equal([new ScopeRoute("GET", "/orders", null)], read.Routes);
+    }
+
+    [Fact]
+    public void ARouteThatAcceptsOneOfTwoScopes_StandsUnderBoth()
+    {
+        var api = Api(("/orders", "get", """[{"oauth2":["orders:read"]},{"oauth2":["orders:write"]}]"""));
+
+        var result = Generate(api, Realm());
+
+        Assert.Equal([new ScopeRoute("GET", "/orders", null)], Scope(result, "orders:read").Routes);
+        Assert.Equal([new ScopeRoute("GET", "/orders", null)], Scope(result, "orders:write").Routes);
+    }
+
+    [Fact]
+    public void ARouteThatNeedsTwoScopes_NamesTheOtherOneUnderEach()
+    {
+        var api = Api(("/orders", "put", """[{"oauth2":["orders:read","orders:write"]}]"""));
+
+        var result = Generate(api, Realm());
+
+        Assert.Equal([["orders:write"]], Assert.Single(Scope(result, "orders:read").Routes).TogetherWith);
+        Assert.Equal([["orders:read"]], Assert.Single(Scope(result, "orders:write").Routes).TogetherWith);
+    }
+
+    [Fact]
+    public void ARouteWithSeveralWaysIn_NamesUnderAScopeOnlyTheWaysThatHoldIt()
+    {
+        var api = Api(("/orders", "put", """[{"oauth2":["orders:read","orders:edit"]},{"oauth2":["orders:write","orders:edit"]},{"oauth2":["orders:write"]}]"""));
+
+        var result = Generate(api, Realm());
+
+        Assert.Equal([["orders:edit"]], Assert.Single(Scope(result, "orders:read").Routes).TogetherWith);
+        Assert.Equal([["orders:read"], ["orders:write"]], Assert.Single(Scope(result, "orders:edit").Routes).TogetherWith);
+        Assert.Null(Assert.Single(Scope(result, "orders:write").Routes).TogetherWith);
     }
 
     [Fact]
@@ -222,7 +256,7 @@ public sealed class AuthorizationMatrixGeneratorTests : IDisposable
 
         Assert.False(ghost.DeclaredInRealm);
         Assert.Null(ghost.Resource);
-        Assert.Equal([new RouteRef("GET", "/ghost")], ghost.Routes);
+        Assert.Equal([new ScopeRoute("GET", "/ghost", null)], ghost.Routes);
     }
 
     [Fact]
@@ -232,6 +266,20 @@ public sealed class AuthorizationMatrixGeneratorTests : IDisposable
 
         Assert.Equal([new RouteRef("GET", "/health")], matrix.AnonymousRoutes);
         Assert.Equal([new RouteRef("GET", "/me")], matrix.RoutesWithoutScope);
+    }
+
+    [Fact]
+    public void WhatARouteAsksBesideAScope_IsListedWithEveryRouteThatAsksIt()
+    {
+        var api = JsonNode.Parse(_defaultApi)!;
+        api["paths"]!["/orders"]!["post"]!["x-required-features"] = new JsonArray("Checkout", "Refunds");
+        api["paths"]!["/me"]!["get"]!["x-required-features"] = new JsonArray("Checkout");
+
+        var requirements = Matrix(Generate(api.ToJsonString(), Realm())).Requirements;
+
+        Assert.Equal([("features", "Checkout"), ("features", "Refunds")], requirements.Select(r => (r.Kind, r.Value)));
+        Assert.Equal([new RouteRef("GET", "/me"), new RouteRef("POST", "/orders")], requirements[0].Routes);
+        Assert.Equal([new RouteRef("POST", "/orders")], requirements[1].Routes);
     }
 
     [Fact]

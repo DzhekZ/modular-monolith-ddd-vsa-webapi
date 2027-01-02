@@ -4,9 +4,9 @@ using Common.Application.Caching;
 using Common.Tests;
 using Common.Tests.Helpers;
 using Microsoft.Extensions.DependencyInjection;
+using Notifications.Application.Quotas;
 using Notifications.Application.Sms;
 using Xunit;
-using ZiggyCreatures.Caching.Fusion;
 
 namespace IAM.Tests.Endpoints.Otp;
 
@@ -105,7 +105,7 @@ public class SendForLoginTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task SendOtpForLogin_CaptchaServiceDown_IsRefusedAndSendsNoSms()
+    public async Task SendOtpForLogin_CaptchaServiceDown_Returns502AndSendsNoSms()
     {
         HttpResponseMessage response;
         using (Act())
@@ -113,7 +113,7 @@ public class SendForLoginTests : BaseIntegrationTest
             response = await PostAsync(TestData.PhoneNumber(), FaultInjectingCaptchaService.ServiceDownToken);
         }
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
         Assert.Equal("CaptchaServiceUnavailable", await IamTestClient.ReadErrorKeyAsync(response));
     }
 
@@ -131,8 +131,9 @@ public class SendForLoginTests : BaseIntegrationTest
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("ProviderUnavailable", await IamTestClient.ReadErrorKeyAsync(response));
-        var cache = Scope.ServiceProvider.GetRequiredService<IFusionCache>();
-        Assert.False(await cache.GetOrDefaultAsync<bool>(CacheKeys.For.OtpResend(phoneNumber, "login")));
+        var quota = Scope.ServiceProvider.GetRequiredService<ISendQuota>();
+        Assert.NotNull(await quota.TryTakeAsync(
+            CacheKeys.For.OtpResend(phoneNumber, "login"), limit: 1, TimeSpan.FromMinutes(1), CancellationToken.None));
     }
 
     [Fact]
@@ -148,8 +149,9 @@ public class SendForLoginTests : BaseIntegrationTest
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-        var cache = Scope.ServiceProvider.GetRequiredService<IFusionCache>();
-        Assert.False(await cache.GetOrDefaultAsync<bool>(CacheKeys.For.OtpResend(phoneNumber, "login")));
+        var quota = Scope.ServiceProvider.GetRequiredService<ISendQuota>();
+        Assert.NotNull(await quota.TryTakeAsync(
+            CacheKeys.For.OtpResend(phoneNumber, "login"), limit: 1, TimeSpan.FromMinutes(1), CancellationToken.None));
     }
 
     [Fact]
@@ -251,7 +253,7 @@ public class SendForRegistrationTests : BaseIntegrationTest
     }
 
     [Fact]
-    public async Task SendOtpForRegistration_CaptchaServiceDown_IsRefusedAndSendsNoSms()
+    public async Task SendOtpForRegistration_CaptchaServiceDown_Returns502AndSendsNoSms()
     {
         HttpResponseMessage response;
         using (Act())
@@ -259,7 +261,7 @@ public class SendForRegistrationTests : BaseIntegrationTest
             response = await PostAsync(TestData.PhoneNumber(), FaultInjectingCaptchaService.ServiceDownToken);
         }
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
         Assert.Equal("CaptchaServiceUnavailable", await IamTestClient.ReadErrorKeyAsync(response));
     }
 
@@ -277,8 +279,9 @@ public class SendForRegistrationTests : BaseIntegrationTest
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
         Assert.Equal("ProviderUnavailable", await IamTestClient.ReadErrorKeyAsync(response));
-        var cache = Scope.ServiceProvider.GetRequiredService<IFusionCache>();
-        Assert.False(await cache.GetOrDefaultAsync<bool>(CacheKeys.For.OtpResend(phoneNumber, "registration")));
+        var quota = Scope.ServiceProvider.GetRequiredService<ISendQuota>();
+        Assert.NotNull(await quota.TryTakeAsync(
+            CacheKeys.For.OtpResend(phoneNumber, "registration"), limit: 1, TimeSpan.FromMinutes(1), CancellationToken.None));
     }
 
     [Fact]
@@ -294,8 +297,9 @@ public class SendForRegistrationTests : BaseIntegrationTest
         }
 
         Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
-        var cache = Scope.ServiceProvider.GetRequiredService<IFusionCache>();
-        Assert.False(await cache.GetOrDefaultAsync<bool>(CacheKeys.For.OtpResend(phoneNumber, "registration")));
+        var quota = Scope.ServiceProvider.GetRequiredService<ISendQuota>();
+        Assert.NotNull(await quota.TryTakeAsync(
+            CacheKeys.For.OtpResend(phoneNumber, "registration"), limit: 1, TimeSpan.FromMinutes(1), CancellationToken.None));
     }
 
     [Fact]

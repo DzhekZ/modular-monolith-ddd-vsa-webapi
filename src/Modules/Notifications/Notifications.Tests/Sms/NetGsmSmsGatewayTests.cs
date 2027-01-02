@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Common.Application.Options;
+using Common.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Notifications.Application.Sms;
@@ -148,6 +149,18 @@ public sealed class NetGsmSmsGatewayTests
         var result = await ctx.Gateway.SendAsync(new SmsMessage(PhoneNumber, "text", SmsCategory.Transactional), CancellationToken.None);
 
         Assert.True(result.IsFailure);
+        Assert.Equal(SmsErrors.ProviderUnavailable.Key, result.Error!.Key);
+    }
+
+    // What the resilience pipeline of the client throws (HttpClientResilienceTests).
+    [Theory]
+    [MemberData(nameof(PipelineRejections.Names), MemberType = typeof(PipelineRejections))]
+    public async Task SendAsync_ThePipelineGivesUp_ReturnsProviderUnavailable(string thrown)
+    {
+        using var ctx = BuildSut((_, _) => throw PipelineRejections.Named(thrown));
+
+        var result = await ctx.Gateway.SendAsync(new SmsMessage(PhoneNumber, "text", SmsCategory.Transactional), CancellationToken.None);
+
         Assert.Equal(SmsErrors.ProviderUnavailable.Key, result.Error!.Key);
     }
 
@@ -341,12 +354,11 @@ public sealed class NetGsmSmsGatewayTests
                 Provider = SmsProvider.NetGsm,
                 AttemptTimeoutSeconds = 0,
                 TotalRequestTimeoutSeconds = 0,
-                MaxRetryAttempts = 0,
                 MaxPerPhoneNumberPerDay = 0,
                 MaxPerDay = 0,
                 MsgHeader = "TESTHEADER",
                 ThrottleCounterTtlHours = 25,
-                Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" } },
+                Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" }, CriticalAlert = { ["en"] = "alert {0}" } },
             };
             configureOptions?.Invoke(smsOptions);
             Gateway = new NetGsmSmsGateway(_httpClient, Options.Create(smsOptions), NullLogger<NetGsmSmsGateway>.Instance);

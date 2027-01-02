@@ -3,11 +3,10 @@ using Common.Domain.StronglyTypedIds;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.Notifications;
 using IAM.Application.Keycloak;
+using IAM.Infrastructure.Keycloak;
 using IAM.Infrastructure.Telemetry;
 using MassTransit;
 using Microsoft.Extensions.Logging;
-using Polly.CircuitBreaker;
-using Polly.Timeout;
 
 namespace IAM.Endpoints.Tokens;
 
@@ -50,23 +49,11 @@ internal static partial class LoginCompletion
 
         // Best effort: the new login already succeeded. A stale session that outlives this attempt still
         // expires on its own (SSO idle timeout) and its refresh token cannot be used by this device anymore.
-        try
-        {
-            await adminClient.DeleteSessionAsync(supersededSessionId, cancellationToken);
-            IamTelemetry.RecordSessionRevoked(SessionRevokedReasons.SupersededByNewLogin);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
-                                       or BrokenCircuitException or TimeoutRejectedException)
-        {
-            LogSupersededSessionRevocationFailed(logger, supersededSessionId, ex);
-        }
+        await SessionRevocation.TryRevokeAsync(
+            adminClient, supersededSessionId, SessionRevokedReasons.SupersededByNewLogin, logger);
 
         return tokens;
     }
-
-    [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Could not revoke superseded Keycloak session {SessionId}; it will expire on its own.")]
-    private static partial void LogSupersededSessionRevocationFailed(ILogger logger, string sessionId, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Error,
         Message = "Could not bind Keycloak session {SessionId} of user {UserId} to its device; login continues without device metadata.")]

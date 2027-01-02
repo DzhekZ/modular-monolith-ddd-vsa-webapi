@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Runtime.CompilerServices;
 using Common.Application.Storage;
 using Common.Domain.StronglyTypedIds;
 using Common.Infrastructure.Persistence.Outbox;
@@ -17,7 +18,7 @@ using Common.Tests.Scenarios;
 namespace Products.Tests.Support;
 
 /// <summary>Shared plumbing of the Products slice tests: the in-memory object stores (emptied before every test, they are
-/// not part of the database Respawn resets), an authorized client and the outbox read.</summary>
+/// not part of the database that is reset), an authorized client and the outbox read.</summary>
 [Collection("IntegrationTestCollection")]
 public abstract class ProductsIntegrationTest(IntegrationTestWebAppFactory factory) : BaseIntegrationTest(factory)
 {
@@ -33,6 +34,8 @@ public abstract class ProductsIntegrationTest(IntegrationTestWebAppFactory facto
 
     protected CommandLog CommandLog => factory.CommandLog;
 
+    protected CompilationLog CompilationLog => factory.CompilationLog;
+
     /// <summary>What another process writes while an act runs is no part of its scenario. Raw SQL stays out of the record,
     /// where <c>ExecuteUpdate</c> and <c>ExecuteDelete</c> through the host are part of it.</summary>
     protected async Task WriteAsAnotherProcessAsync(FormattableString sql)
@@ -40,7 +43,8 @@ public abstract class ProductsIntegrationTest(IntegrationTestWebAppFactory facto
         using var scope = Factory.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ProductsDbContext>();
 
-        Assert.Equal(1, await context.Database.ExecuteSqlAsync(sql));
+        Assert.Equal(1, await context.Database.ExecuteSqlAsync(
+            FormattableStringFactory.Create("-- another process\n" + sql.Format, sql.GetArguments()!)));
     }
 
     public override async ValueTask InitializeAsync()

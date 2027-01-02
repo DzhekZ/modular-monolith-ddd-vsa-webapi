@@ -18,7 +18,7 @@ namespace Notifications.Infrastructure.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("Notifications")
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -118,7 +118,6 @@ namespace Notifications.Infrastructure.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Email")
-                        .IsRequired()
                         .HasMaxLength(320)
                         .HasColumnType("character varying(320)");
 
@@ -130,6 +129,10 @@ namespace Notifications.Infrastructure.Migrations
 
                     b.Property<DateTimeOffset>("LastSeenOn")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PhoneNumber")
+                        .HasMaxLength(15)
+                        .HasColumnType("character varying(15)");
 
                     b.Property<uint>("Version")
                         .IsConcurrencyToken()
@@ -177,6 +180,11 @@ namespace Notifications.Infrastructure.Migrations
                     b.Property<DateTimeOffset?>("LastReconciledOn")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset>("LastSeenOn")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("now()");
+
                     b.Property<string>("PushToken")
                         .HasMaxLength(4096)
                         .HasColumnType("character varying(4096)");
@@ -199,6 +207,11 @@ namespace Notifications.Infrastructure.Migrations
                         .HasColumnName("xmin");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PushToken")
+                        .HasFilter("\"PushToken\" IS NOT NULL");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex("PushToken"), "hash");
 
                     b.HasIndex("IsActive", "LastReconciledOn");
 

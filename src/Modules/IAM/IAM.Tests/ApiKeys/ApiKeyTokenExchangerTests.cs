@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Net;
 using System.Security.Claims;
 using Common.Application.Auth;
 using Common.Application.Options;
 using Common.Domain.ResultMonad;
+using Common.Tests.Helpers;
 using IAM.Application.Keycloak;
 using IAM.Domain.Errors;
 using IAM.Infrastructure.Auth.ApiKeys;
@@ -12,6 +14,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using NSubstitute;
+using NSubstitute.ExceptionExtensions;
 using Xunit;
 
 namespace IAM.Tests.ApiKeys;
@@ -24,13 +27,14 @@ public sealed class ApiKeyTokenExchangerTests : IDisposable
     private const string Address = "203.0.113.7";
 
     private readonly IKeycloakTokenClient _tokenClient = Substitute.For<IKeycloakTokenClient>();
+    private readonly IKeycloakAdminClient _adminClient = Substitute.For<IKeycloakAdminClient>();
     private readonly ManualTimeProvider _time = new();
     private readonly ServiceProvider _services;
     private readonly ApiKeyTokenExchanger _exchanger;
 
     public ApiKeyTokenExchangerTests()
     {
-        _services = new ServiceCollection().AddSingleton(_tokenClient).BuildServiceProvider();
+        _services = new ServiceCollection().AddSingleton(_tokenClient).AddSingleton(_adminClient).BuildServiceProvider();
         _exchanger = new ApiKeyTokenExchanger(new ApiKeyTokenCache(), Options.Create(KeycloakSettings()), _time,
             NullLogger<ApiKeyTokenExchanger>.Instance);
     }
@@ -138,6 +142,39 @@ public sealed class ApiKeyTokenExchangerTests : IDisposable
     }
 
     [Theory]
+    [MemberData(nameof(PipelineRejections.Names), MemberType = typeof(PipelineRejections))]
+    public async Task ExchangeAsync_TheUserOfTheKeyCannotBeChecked_IsUnavailableNotRejected(string thrown)
+    {
+        KeycloakIssues(Token(actsFor: "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"));
+        _adminClient.GetUserAsync(default, default).ThrowsAsyncForAnyArgs(PipelineRejections.Named(thrown));
+
+        var result = await ExchangeAsync(Key);
+
+        Assert.Equal(ApiKeyExchangeStatus.Unavailable, result.Status);
+    }
+
+    [Fact]
+    public async Task ExchangeAsync_KeycloakRefusesTheUserCheck_IsOurFaultAndNoOutage()
+    {
+        KeycloakIssues(Token(actsFor: "0197a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"));
+        _adminClient.GetUserAsync(default, default).ThrowsAsyncForAnyArgs(Refusal());
+
+        var result = await ExchangeAsync(Key);
+
+        Assert.Equal(ApiKeyExchangeStatus.Faulted, result.Status);
+    }
+
+    [Fact]
+    public async Task ExchangeAsync_KeycloakRefusesTheTokenRequestItself_IsOurFaultAndNoOutage()
+    {
+        _tokenClient.ClientCredentialsAsync(default!, default!, default).ThrowsAsyncForAnyArgs(Refusal());
+
+        var result = await ExchangeAsync(Key);
+
+        Assert.Equal(ApiKeyExchangeStatus.Faulted, result.Status);
+    }
+
+    [Theory]
     [InlineData("apikey-0123456789abcdef", "0123456789abcdef", "owner")]
     [InlineData("backend-api", null, null)]
     public void ActsForClaim_CountsOnlyOnAKeysOwnToken(string authorizedParty, string? keyId, string? actsFor)
@@ -158,6 +195,8 @@ public sealed class ApiKeyTokenExchangerTests : IDisposable
         _services.Dispose();
     }
 
+    private static HttpRequestException Refusal() => new("refused", inner: null, HttpStatusCode.Forbidden);
+
     private Task<ApiKeyExchange> ExchangeAsync(string key) =>
         _exchanger.ExchangeAsync(key, Address, _services, CancellationToken.None);
 
@@ -165,12 +204,17 @@ public sealed class ApiKeyTokenExchangerTests : IDisposable
         _tokenClient.ClientCredentialsAsync($"apikey-{KeyId}", Secret, Arg.Any<CancellationToken>())
             .Returns(Task.FromResult<Result<string>>(token));
 
-    private string Token(DateTimeOffset? expiresAt = null)
+    private string Token(DateTimeOffset? expiresAt = null, string? actsFor = null)
     {
         var claims = new Dictionary<string, object>();
         if (expiresAt is { } expiry)
         {
             claims[JwtClaimNames.ApiKeyExpiresAt] = expiry.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+        }
+
+        if (actsFor is not null)
+        {
+            claims[JwtClaimNames.ApiKeyActsFor] = actsFor;
         }
 
         var now = _time.GetUtcNow().UtcDateTime;

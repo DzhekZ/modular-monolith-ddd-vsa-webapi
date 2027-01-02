@@ -39,6 +39,15 @@
       "outboundCalls": []
     },
     {
+      "test": "IAM.Tests.Endpoints.ApiKeys.ApiKeyTests.UserKey_KeycloakRefusesTheCheckOfItsUser_Returns500AndNot401",
+      "status": 500,
+      "errorKey": "InternalServerError",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": []
+    },
+    {
       "test": "IAM.Tests.Endpoints.Auth.PermissionDecisionTests.ProtectedEndpoint_DeniedPermissionIsAbsentFromTheCachedSet_NoSecondKeycloakCall",
       "status": 403,
       "errorKey": "Forbidden",
@@ -69,6 +78,17 @@
     {
       "test": "IAM.Tests.Endpoints.Users.SearchTests.Search_Paginates",
       "status": 200,
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IKeycloakAdminClient.SearchUsersAsync"
+      ]
+    },
+    {
+      "test": "IAM.Tests.Keycloak.SilentKeycloakTests.Request_KeycloakDoesNotAnswer_Returns502(silentClient: \"IKeycloakAdminClient\", method: \"GET\", address: \"/users/search?pageNumber=1&pageSize=10\", body: null)",
+      "status": 502,
+      "errorKey": "IdentityProviderUnavailable",
       "rows": [],
       "domainEvents": [],
       "integrationEvents": [],

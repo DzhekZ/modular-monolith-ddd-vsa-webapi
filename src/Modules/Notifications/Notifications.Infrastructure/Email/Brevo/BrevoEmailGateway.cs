@@ -10,6 +10,8 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Notifications.Application.Email;
 using Notifications.Infrastructure.Telemetry;
+using Polly;
+using Polly.Timeout;
 
 namespace Notifications.Infrastructure.Email.Brevo;
 
@@ -39,17 +41,23 @@ internal sealed partial class BrevoEmailGateway(
         var options = optionsProvider.Value;
         var body = new SendRequestBody
         {
-            Sender = new SendContact { Email = options.SenderEmail!, Name = options.SenderName },
+            Sender = new SendContact { Email = options.SenderEmail!, Name = message.SenderName ?? options.SenderName },
             To = [new SendContact { Email = message.To }],
             Subject = message.Subject,
             HtmlContent = message.HtmlBody,
             TextContent = message.TextBody,
+            Attachments = AttachmentsOf(message),
         };
 
         var result = await SendCoreAsync(body, cancellationToken).TapActivityAsync(activity);
-        NotificationsTelemetry.RecordEmailSent(result.IsFailure ? result.Error!.Key : "Sent");
+        NotificationsTelemetry.RecordEmailSent(result.Match(() => "Sent", error => error.Key));
         return result;
     }
+
+    /// <summary>Null when there is none, so that the field is left out of the request.</summary>
+    private static List<SendAttachment>? AttachmentsOf(EmailMessage message) => message.Attachments.Count == 0
+        ? null
+        : [.. message.Attachments.Select(file => new SendAttachment { Name = file.FileName, Content = file.Content })];
 
     private async Task<Result> SendCoreAsync(SendRequestBody body, CancellationToken cancellationToken)
     {
@@ -59,12 +67,13 @@ internal sealed partial class BrevoEmailGateway(
             httpResponse = await httpClient.PostAsJsonAsync(
                 new Uri(SendPath, UriKind.Relative), body, SerializerOptions, cancellationToken);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is TimeoutRejectedException
+                                   || (ex is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             LogRequestFailed(logger, MaskEmail(body.To[0].Email), ex);
-            return EmailErrors.ProviderUnavailable;
+            return EmailErrors.OutcomeUnknown;
         }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (ex is HttpRequestException or ExecutionRejectedException)
         {
             LogRequestFailed(logger, MaskEmail(body.To[0].Email), ex);
             return EmailErrors.ProviderUnavailable;
@@ -167,6 +176,14 @@ internal sealed partial class BrevoEmailGateway(
         [JsonPropertyName("name")] public string? Name { get; init; }
     }
 
+    private sealed class SendAttachment
+    {
+        [JsonPropertyName("name")] public required string Name { get; init; }
+
+        /// <summary>Written as base64, the form the provider takes.</summary>
+        [JsonPropertyName("content")] public required ReadOnlyMemory<byte> Content { get; init; }
+    }
+
     private sealed class SendRequestBody
     {
         [JsonPropertyName("sender")] public required SendContact Sender { get; init; }
@@ -174,6 +191,7 @@ internal sealed partial class BrevoEmailGateway(
         [JsonPropertyName("subject")] public required string Subject { get; init; }
         [JsonPropertyName("htmlContent")] public required string HtmlContent { get; init; }
         [JsonPropertyName("textContent")] public string? TextContent { get; init; }
+        [JsonPropertyName("attachment")] public IReadOnlyList<SendAttachment>? Attachments { get; init; }
     }
 
     private sealed class SendResponseBody

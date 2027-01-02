@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Net;
 using System.Net.Http.Json;
 using Common.Application.Auth;
 using Common.Domain.ResultMonad;
@@ -8,6 +9,7 @@ using IAM.Domain.ApiKeys;
 using IAM.Domain.Errors;
 using IAM.Infrastructure.Auth.ApiKeys;
 using IAM.Infrastructure.Keycloak.Representations;
+using Microsoft.Extensions.Logging;
 
 namespace IAM.Infrastructure.Keycloak;
 
@@ -111,6 +113,8 @@ internal sealed partial class KeycloakAdminClient : IKeycloakApiKeyStore
 
         var client = new ClientRepresentation
         {
+            // Chosen here and not by Keycloak: a client whose creation was not answered can only be deleted by its id.
+            Id = DefaultIdType.CreateVersion7().ToString(),
             ClientId = ApiKeyClients.ClientIdPrefix + keyId,
             Name = key.Name,
             Enabled = true,
@@ -122,24 +126,21 @@ internal sealed partial class KeycloakAdminClient : IKeycloakApiKeyStore
             ProtocolMappers = mappers,
             Other = ClientCredentialsOnly()
         };
-        await WriteAsync(HttpMethod.Post, ClientsResource, client, cancellationToken);
-
-        var created = await FindClientAsync(keyId, cancellationToken)
-                      ?? throw new HttpRequestException($"Keycloak does not list the client '{client.ClientId}' it just created.");
         try
         {
-            var serviceAccount = await ServiceAccountAsync(created.Id!, cancellationToken);
+            // A caller that leaves does not cut it off: Keycloak could finish it after the delete below found nothing.
+            await WriteAsync(HttpMethod.Post, ClientsResource, client, CancellationToken.None);
+            var serviceAccount = await ServiceAccountAsync(client.Id, cancellationToken);
             await NameServiceAccountAsync(serviceAccount, keyId, key.Name, cancellationToken);
             await ChangeRolesAsync(HttpMethod.Post, serviceAccount, resourceClient, roles, cancellationToken);
             var secret = await ReadAsync<CredentialRepresentation>(
-                $"{ClientsResource}/{created.Id}/client-secret", cancellationToken);
+                $"{ClientsResource}/{client.Id}/client-secret", cancellationToken);
 
             return new CreatedKeycloakApiKey(keyId, ApiKeyFormat.Compose(options.ApiKeyPrefix, keyId, secret.Value));
         }
         catch
         {
-            // A half-made key would be listed and could not be used.
-            await WriteAsync(HttpMethod.Delete, $"{ClientsResource}/{created.Id}", body: null, CancellationToken.None);
+            await DeleteHalfMadeKeyAsync(client.Id, keyId);
             throw;
         }
     }
@@ -318,7 +319,8 @@ internal sealed partial class KeycloakAdminClient : IKeycloakApiKeyStore
         var clientId = keycloakOptionsProvider.Value.ResourceClientId;
         var found = await ReadAsync<List<ClientRepresentation>>(
             $"{ClientsResource}?clientId={Uri.EscapeDataString(clientId)}", cancellationToken);
-        return found.FirstOrDefault()?.Id ?? throw new HttpRequestException($"Keycloak has no client '{clientId}'.");
+        // Keycloak answered: the realm or the setting is wrong, which is no outage.
+        return found.FirstOrDefault()?.Id ?? throw new InvalidOperationException($"Keycloak has no client '{clientId}'.");
     }
 
     private async Task<List<ClientRoleRepresentation>> KeyRolesAsync(
@@ -394,9 +396,33 @@ internal sealed partial class KeycloakAdminClient : IKeycloakApiKeyStore
             UserId(serviceAccount) ?? throw new HttpRequestException("Keycloak returned a non-UUID service account id."),
             new UpdateKeycloakUser(shown.Length > 0 ? shown : keyId, ServiceAccountLastName),
             cancellationToken);
-        if (named.IsFailure)
+        named.TapFailure(error => throw new HttpRequestException(
+            $"Keycloak refused the service account's name: {error.Key}.", inner: null, error.StatusCode));
+    }
+
+    /// <summary>
+    ///     A half-made key would be listed and could not be used. A caller that has left does not stop the delete, and a
+    ///     delete that fails does not hide why the key was not made.
+    /// </summary>
+    private async Task DeleteHalfMadeKeyAsync(string clientUuid, string keyId)
+    {
+        try
         {
-            throw new HttpRequestException($"Keycloak refused the service account's name: {named.Error!.Key}.");
+            using var response = await SendAsync(
+                () => new HttpRequestMessage(HttpMethod.Delete, AdminUri($"{ClientsResource}/{clientUuid}")),
+                CancellationToken.None);
+
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                LogHalfMadeKeyNotFound(logger, keyId);
+                return;
+            }
+
+            response.EnsureSuccessStatusCode();
+        }
+        catch (Exception ex) when (KeycloakFailure.IsFailedCall(ex, CancellationToken.None))
+        {
+            LogHalfMadeKeyLeft(logger, keyId, ex);
         }
     }
 
@@ -419,4 +445,12 @@ internal sealed partial class KeycloakAdminClient : IKeycloakApiKeyStore
             cancellationToken);
         response.EnsureSuccessStatusCode();
     }
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "API key {KeyId} could not be made and Keycloak has no trace of it; if it finishes the creation late, the half-made key is listed until it is revoked.")]
+    private static partial void LogHalfMadeKeyNotFound(ILogger logger, string keyId);
+
+    [LoggerMessage(Level = LogLevel.Error,
+        Message = "API key {KeyId} could not be made and the compensating delete also failed; a half-made key may be listed until it is revoked.")]
+    private static partial void LogHalfMadeKeyLeft(ILogger logger, string keyId, Exception ex);
 }

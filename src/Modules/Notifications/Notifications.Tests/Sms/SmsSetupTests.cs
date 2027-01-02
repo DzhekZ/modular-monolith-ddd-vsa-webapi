@@ -30,11 +30,10 @@ public sealed class SmsSetupTests
             Provider = SmsProvider.NetGsm,
             AttemptTimeoutSeconds = 0,
             TotalRequestTimeoutSeconds = 0,
-            MaxRetryAttempts = 0,
             MaxPerPhoneNumberPerDay = 0,
             MaxPerDay = 0,
             ThrottleCounterTtlHours = 25,
-            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" } },
+            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" }, CriticalAlert = { ["en"] = "alert {0}" } },
         };
 
         var result = new SmsOptionsValidator().Validate(BuildContext(options, Environments.Development));
@@ -54,11 +53,10 @@ public sealed class SmsSetupTests
             MsgHeader = "HEADER",
             AttemptTimeoutSeconds = 4,
             TotalRequestTimeoutSeconds = 8,
-            MaxRetryAttempts = 1,
             MaxPerPhoneNumberPerDay = 10,
             MaxPerDay = 5000,
             ThrottleCounterTtlHours = 25,
-            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" } },
+            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" }, CriticalAlert = { ["en"] = "alert {0}" } },
         };
 
         var result = new SmsOptionsValidator().Validate(BuildContext(options, Environments.Production));
@@ -77,7 +75,6 @@ public sealed class SmsSetupTests
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.MsgHeader)}"] = "HEADER",
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.AttemptTimeoutSeconds)}"] = "4",
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.TotalRequestTimeoutSeconds)}"] = "8",
-                [$"{nameof(SmsOptions)}:{nameof(SmsOptions.MaxRetryAttempts)}"] = "1",
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.MaxPerPhoneNumberPerDay)}"] = "10",
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.MaxPerDay)}"] = "5000",
                 [$"{nameof(SmsOptions)}:{nameof(SmsOptions.ThrottleCounterTtlHours)}"] = "25",
@@ -130,6 +127,71 @@ public sealed class SmsSetupTests
         Assert.Contains("SmsOptions:Provider is None", Assert.Single(log.Warnings), StringComparison.Ordinal);
     }
 
+    private static IConfiguration WithTemplates(string defaultCulture, params string[] criticalAlertLanguages)
+    {
+        var values = new Dictionary<string, string?>
+        {
+            [$"{nameof(SmsOptions)}:{nameof(SmsOptions.Provider)}"] = "None",
+            [$"{nameof(SmsOptions)}:Templates:Otp:tr"] = "kod {0}",
+            [$"{nameof(ResxLocalizationOptions)}:{nameof(ResxLocalizationOptions.DefaultCulture)}"] = defaultCulture,
+        };
+        foreach (var language in criticalAlertLanguages)
+        {
+            values[$"{nameof(SmsOptions)}:Templates:CriticalAlert:{language}"] = "alert {0}";
+        }
+
+        return new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+    }
+
+    [Fact]
+    public void AddNotificationServices_DefaultCultureHasNoCriticalAlertTemplate_ThrowsAtRegistration()
+    {
+        var exception = Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddNotificationServices(WithTemplates("tr", "en")));
+
+        Assert.Contains("SmsOptions:Templates:CriticalAlert", exception.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The senders look a text up by the language alone, so a culture with a region needs the entry of its language.</summary>
+    [Fact]
+    public void AddNotificationServices_DefaultCultureWithARegion_NeedsTheTemplateOfItsLanguage()
+    {
+        var services = new ServiceCollection();
+
+        services.AddNotificationServices(WithTemplates("tr-TR", "tr"));
+
+        Assert.Contains(services, descriptor => descriptor.ServiceType == typeof(ISmsGateway));
+        Assert.Throws<InvalidOperationException>(
+            () => new ServiceCollection().AddNotificationServices(WithTemplates("tr-TR", "tr-TR")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("an alert without its title: {1}")]
+    public void Validate_CriticalAlertTextMissingOrWithoutTheTitle_Invalid(string? text)
+    {
+        var templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" } };
+        if (text is not null)
+        {
+            templates.CriticalAlert["en"] = text;
+        }
+
+        var options = new SmsOptions
+        {
+            Provider = SmsProvider.None,
+            AttemptTimeoutSeconds = 0,
+            TotalRequestTimeoutSeconds = 0,
+            MaxPerPhoneNumberPerDay = 0,
+            MaxPerDay = 0,
+            ThrottleCounterTtlHours = 25,
+            Templates = templates,
+        };
+
+        var result = new SmsOptionsValidator().Validate(BuildContext(options, Environments.Development));
+
+        Assert.Contains("Templates.CriticalAlert", Assert.Single(result.Errors).ErrorMessage, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Validate_NoProviderInProductionWithoutCredentials_Valid()
     {
@@ -138,11 +200,10 @@ public sealed class SmsSetupTests
             Provider = Enum.Parse<SmsProvider>("None"),
             AttemptTimeoutSeconds = 0,
             TotalRequestTimeoutSeconds = 0,
-            MaxRetryAttempts = 0,
             MaxPerPhoneNumberPerDay = 0,
             MaxPerDay = 0,
             ThrottleCounterTtlHours = 25,
-            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" } },
+            Templates = new SmsTemplatesOptions { Otp = { ["en"] = "code {0}" }, CriticalAlert = { ["en"] = "alert {0}" } },
         };
 
         var result = new SmsOptionsValidator().Validate(BuildContext(options, Environments.Production));

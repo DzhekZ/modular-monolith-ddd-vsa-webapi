@@ -37,6 +37,12 @@ internal sealed class DeviceRegistrationConfiguration : AuditableEntityConfigura
             .Property(r => r.PushToken)
             .HasMaxLength(DeviceSessionConstants.PushTokenMaxLength);
 
+        // The default is for a row the previous version inserts while a release replaces it: it only inserts at a sign-in.
+        builder
+            .Property(r => r.LastSeenOn)
+            .HasDefaultValueSql("now()")
+            .IsRequired();
+
         // One row per (user, device, client app); a re-login rebinds it instead of inserting a sibling.
         builder
             .HasIndex(r => new { r.UserId, r.DeviceId, r.ClientId })
@@ -45,6 +51,13 @@ internal sealed class DeviceRegistrationConfiguration : AuditableEntityConfigura
         // Session-scoped lookups: push-token update for the current session, deactivation on revoke.
         builder
             .HasIndex(r => new { r.UserId, r.SessionId });
+
+        // Forgetting a token the push provider no longer knows: the provider names the token, not its owner. A hash index,
+        // because a token may be longer than an entry of a btree can be.
+        builder
+            .HasIndex(r => r.PushToken)
+            .HasMethod("hash")
+            .HasFilter("\"PushToken\" IS NOT NULL");
 
         // Reconcile cursor: least recently checked active rows first.
         builder

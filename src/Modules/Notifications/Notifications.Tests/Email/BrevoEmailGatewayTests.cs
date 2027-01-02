@@ -3,11 +3,15 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Common.Application.Options;
+using Common.Tests.Helpers;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Notifications.Application.Email;
 using Notifications.Infrastructure.Email.Brevo;
 using Notifications.Infrastructure.Telemetry;
+using Polly.CircuitBreaker;
+using Polly.RateLimiting;
+using Polly.Timeout;
 using Xunit;
 
 namespace Notifications.Tests.Email;
@@ -72,6 +76,52 @@ public sealed class BrevoEmailGatewayTests
 
         using var doc = JsonDocument.Parse(capturedBody!);
         Assert.False(doc.RootElement.TryGetProperty("textContent", out _));
+    }
+
+    [Fact]
+    public async Task SendAsync_MessageNamesItsSender_KeepsTheAddressOfTheDeployment()
+    {
+        using var sent = await SentAsync(Message() with { SenderName = "Billing" });
+
+        var sender = sent.RootElement.GetProperty("sender");
+        Assert.Equal("Billing", sender.GetProperty("name").GetString());
+        Assert.Equal("no-reply@example.com", sender.GetProperty("email").GetString());
+    }
+
+    [Fact]
+    public async Task SendAsync_WithAttachments_SendsEachByNameAndContent()
+    {
+        var report = "%PDF-1.7 report"u8.ToArray();
+        var data = "<data/>"u8.ToArray();
+
+        using var sent = await SentAsync(Message() with { Attachments = [new("report.pdf", report), new("data.xml", data)] });
+
+        Assert.Equal(
+            [("report.pdf", Convert.ToBase64String(report)), ("data.xml", Convert.ToBase64String(data))],
+            sent.RootElement.GetProperty("attachment").EnumerateArray()
+                .Select(file => (file.GetProperty("name").GetString(), file.GetProperty("content").GetString())));
+    }
+
+    [Fact]
+    public async Task SendAsync_WithoutAttachments_OmitsThem()
+    {
+        using var sent = await SentAsync(Message());
+
+        Assert.False(sent.RootElement.TryGetProperty("attachment", out _));
+    }
+
+    private static async Task<JsonDocument> SentAsync(EmailMessage message)
+    {
+        string? capturedBody = null;
+        using var ctx = BuildSut((_, body) =>
+        {
+            capturedBody = body;
+            return JsonResponse(HttpStatusCode.Created, """{"messageId":"1"}""");
+        });
+
+        await ctx.Gateway.SendAsync(message, CancellationToken.None);
+
+        return JsonDocument.Parse(capturedBody!);
     }
 
     [Fact]
@@ -146,15 +196,39 @@ public sealed class BrevoEmailGatewayTests
         Assert.Equal(EmailErrors.ProviderUnavailable.Key, result.Error!.Key);
     }
 
+    // What the resilience pipeline of the client throws when no answer came in time (HttpClientResilienceTests).
     [Fact]
-    public async Task SendAsync_TimesOutWithoutCallerCancellation_ReturnsProviderUnavailable()
+    public async Task SendAsync_ThePipelineTimesOut_SaysThatTheOutcomeIsUnknown()
+    {
+        using var ctx = BuildSut((_, _) => throw new TimeoutRejectedException("no answer in time"));
+
+        var result = await ctx.Gateway.SendAsync(Message(), CancellationToken.None);
+
+        Assert.Equal(EmailErrors.OutcomeUnknown.Key, result.Error!.Key);
+    }
+
+    // Refused before the request left, so nothing was sent.
+    [Theory]
+    [InlineData(nameof(BrokenCircuitException))]
+    [InlineData(nameof(RateLimiterRejectedException))]
+    public async Task SendAsync_ThePipelineRefusesTheCall_ReturnsProviderUnavailable(string thrown)
+    {
+        using var ctx = BuildSut((_, _) => throw PipelineRejections.Named(thrown));
+
+        var result = await ctx.Gateway.SendAsync(Message(), CancellationToken.None);
+
+        Assert.Equal(EmailErrors.ProviderUnavailable.Key, result.Error!.Key);
+    }
+
+    [Fact]
+    public async Task SendAsync_TimesOutWithoutCallerCancellation_SaysThatTheOutcomeIsUnknown()
     {
         using var ctx = BuildSut((_, _) => throw new TaskCanceledException("attempt timeout"));
 
         var result = await ctx.Gateway.SendAsync(Message(), CancellationToken.None);
 
         Assert.True(result.IsFailure);
-        Assert.Equal(EmailErrors.ProviderUnavailable.Key, result.Error!.Key);
+        Assert.Equal(EmailErrors.OutcomeUnknown.Key, result.Error!.Key);
     }
 
     [Fact]
@@ -244,7 +318,6 @@ public sealed class BrevoEmailGatewayTests
                 Provider = EmailProvider.Brevo,
                 AttemptTimeoutSeconds = 0,
                 TotalRequestTimeoutSeconds = 0,
-                MaxRetryAttempts = 0,
                 MaxPerAddressPerDay = 0,
                 MaxPerDay = 0,
                 SenderEmail = "no-reply@example.com",

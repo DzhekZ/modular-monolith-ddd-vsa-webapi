@@ -81,11 +81,35 @@
       ]
     },
     {
+      "test": "Notifications.Tests.Alerts.NotifyRoleOnCriticalAlertRaisedHandlerTests.Consume_RecipientWithOnlyAPhoneNumber_IsNotEmailed",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IEmailGateway.SendAsync",
+        "INotificationDispatcher.SendToGroupAsync"
+      ]
+    },
+    {
       "test": "Notifications.Tests.Alerts.NotifyRoleOnCriticalAlertRaisedHandlerTests.Consume_SameEventTwice_AlertsOnce",
       "rows": [],
       "domainEvents": [],
       "integrationEvents": [],
       "outboundCalls": []
+    },
+    {
+      "test": "Notifications.Tests.Alerts.NotifyRoleOnCriticalAlertRaisedHandlerTests.Consume_TheProviderFailsOneEmail_StillSendsToTheOtherRecipientAndDoesNotThrow(failure: \"OutcomeUnknown\")",
+      "rows": [],
+      "domainEvents": [],
+      "integrationEvents": [],
+      "outboundCalls": [
+        "IEmailGateway.SendAsync",
+        "IEmailGateway.SendAsync",
+        "INotificationDispatcher.SendToGroupAsync"
+      ],
+      "refusals": [
+        "OutcomeUnknown"
+      ]
     },
     {
       "test": "Notifications.Tests.Alerts.NotifyRoleOnCriticalAlertRaisedHandlerTests.Consume_TheProviderFailsOneEmail_StillSendsToTheOtherRecipientAndDoesNotThrow(failure: \"ProviderUnavailable\")",

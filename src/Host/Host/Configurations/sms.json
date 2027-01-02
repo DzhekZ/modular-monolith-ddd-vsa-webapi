@@ -7,7 +7,6 @@
     "MsgHeader": "myMsgHeader",
     "AttemptTimeoutSeconds": 4,
     "TotalRequestTimeoutSeconds": 8,
-    "MaxRetryAttempts": 1,
     "MaxPerPhoneNumberPerDay": 10,
     "MaxPerDay": 5000,
     "ThrottleCounterTtlHours": 25,
@@ -15,6 +14,10 @@
       "Otp": {
         "en": "Your verification code is: {0}. Do not share it with anyone.",
         "tr": "Doğrulama kodunuz: {0}. Kimseyle paylaşmayın."
+      },
+      "CriticalAlert": {
+        "en": "Critical alert: {0}. {1}",
+        "tr": "Kritik uyarı: {0}. {1}"
       }
     }
   }

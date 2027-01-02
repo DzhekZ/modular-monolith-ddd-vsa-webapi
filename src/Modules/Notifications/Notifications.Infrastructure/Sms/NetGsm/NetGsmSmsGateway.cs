@@ -5,6 +5,7 @@ using System.Text.Json.Serialization;
 using Common.Application.Options;
 using Common.Domain.ResultMonad;
 using Common.Infrastructure.Extensions;
+using Common.Infrastructure.Resiliency;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Notifications.Application.Sms;
@@ -59,7 +60,7 @@ internal sealed partial class NetGsmSmsGateway(
         };
 
         var result = await SendCoreAsync(body, cancellationToken).TapActivityAsync(activity);
-        NotificationsTelemetry.RecordSmsSent(message.Category.ToString(), result.IsFailure ? result.Error!.Key : "Sent");
+        NotificationsTelemetry.RecordSmsSent(message.Category.ToString(), result.Match(() => "Sent", error => error.Key));
         return result;
     }
 
@@ -71,12 +72,7 @@ internal sealed partial class NetGsmSmsGateway(
             httpResponse = await httpClient.PostAsJsonAsync(
                 new Uri(SendPath, UriKind.Relative), body, SerializerOptions, cancellationToken);
         }
-        catch (HttpRequestException ex)
-        {
-            LogRequestFailed(logger, MaskPhoneNumber(body.Messages[0].No), ex);
-            return SmsErrors.ProviderUnavailable;
-        }
-        catch (TaskCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when (HttpClientOutage.IsCauseOf(ex, cancellationToken))
         {
             LogRequestFailed(logger, MaskPhoneNumber(body.Messages[0].No), ex);
             return SmsErrors.ProviderUnavailable;

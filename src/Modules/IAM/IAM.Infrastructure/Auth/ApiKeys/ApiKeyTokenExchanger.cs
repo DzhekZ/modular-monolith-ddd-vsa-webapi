@@ -1,18 +1,18 @@
-using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
-using System.Threading.RateLimiting;
 using Common.Application.Auth;
 using Common.Application.Options;
+using Common.Domain.ResultMonad;
 using Common.Domain.StronglyTypedIds;
 using IAM.Application.Keycloak;
 using IAM.Domain.Errors;
+using IAM.Infrastructure.Keycloak;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
-using Polly.CircuitBreaker;
-using Polly.Timeout;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading.RateLimiting;
 
 namespace IAM.Infrastructure.Auth.ApiKeys;
 
@@ -21,7 +21,10 @@ public enum ApiKeyExchangeStatus
     Exchanged,
     Rejected,
     Throttled,
-    Unavailable
+    Unavailable,
+
+    /// <summary>Keycloak refused what this API asked of it: the realm or a setting is wrong, not the key.</summary>
+    Faulted
 }
 
 public readonly record struct ApiKeyExchange(ApiKeyExchangeStatus Status, string? AccessToken = null);
@@ -57,7 +60,30 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
             }));
     }
 
+    /// <summary>
+    ///     A failure of Keycloak comes back as a status and never as an exception: this runs inside the authentication
+    ///     handler, which answers every exception as if the key were wrong.
+    /// </summary>
     public async Task<ApiKeyExchange> ExchangeAsync(
+        string key, string clientAddress, IServiceProvider requestServices, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await AskKeycloakAsync(key, clientAddress, requestServices, cancellationToken);
+        }
+        catch (Exception ex) when (KeycloakFailure.IsOutage(ex, cancellationToken))
+        {
+            LogKeycloakDidNotAnswer(_logger, ex);
+            return new ApiKeyExchange(ApiKeyExchangeStatus.Unavailable);
+        }
+        catch (Exception ex) when (KeycloakFailure.IsFailedCall(ex, cancellationToken))
+        {
+            LogKeycloakRefused(_logger, ex);
+            return new ApiKeyExchange(ApiKeyExchangeStatus.Faulted);
+        }
+    }
+
+    private async Task<ApiKeyExchange> AskKeycloakAsync(
         string key, string clientAddress, IServiceProvider requestServices, CancellationToken cancellationToken)
     {
         var options = _keycloakOptions.Value;
@@ -82,14 +108,19 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
         var tokenClient = requestServices.GetRequiredService<IKeycloakTokenClient>();
         var granted = await tokenClient.ClientCredentialsAsync(
             ApiKeyClients.ClientIdPrefix + keyId, secret, cancellationToken);
-        if (granted.IsFailure)
-        {
-            return granted.Error!.Key == IdentityErrors.InvalidCredentials.Key
+        return await granted.Match(
+            onSuccess: accessToken => AcceptAsync(keyId, hash, accessToken, now, requestServices, cancellationToken),
+            onFailure: error => Task.FromResult(error.Key == IdentityErrors.InvalidCredentials.Key
                 ? Reject(clientAddress)
-                : new ApiKeyExchange(ApiKeyExchangeStatus.Unavailable);
-        }
+                : new ApiKeyExchange(ApiKeyExchangeStatus.Unavailable)));
+    }
 
-        var accessToken = granted.Value!;
+    /// <summary>Keycloak knows the key. It is still refused once it ran out or the account it acts for may not be used.</summary>
+    private async Task<ApiKeyExchange> AcceptAsync(
+        string keyId, byte[] keyHash, string accessToken, DateTimeOffset now, IServiceProvider requestServices,
+        CancellationToken cancellationToken)
+    {
+        var options = _keycloakOptions.Value;
         var token = new JsonWebToken(accessToken);
 
         var until = Earliest(now.AddSeconds(options.ApiKeyTokenCacheSeconds), new DateTimeOffset(token.ValidTo, TimeSpan.Zero));
@@ -105,21 +136,13 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
             until = Earliest(until, expiresAt);
         }
 
-        if (token.TryGetClaim(JwtClaimNames.ApiKeyActsFor, out var actsFor))
+        if (token.TryGetClaim(JwtClaimNames.ApiKeyActsFor, out var actsFor)
+            && !await IsUsableUserAsync(actsFor.Value, requestServices, cancellationToken))
         {
-            var usable = await IsUsableUserAsync(actsFor.Value, requestServices, cancellationToken);
-            if (usable is null)
-            {
-                return new ApiKeyExchange(ApiKeyExchangeStatus.Unavailable);
-            }
-
-            if (!usable.Value)
-            {
-                return new ApiKeyExchange(ApiKeyExchangeStatus.Rejected);
-            }
+            return new ApiKeyExchange(ApiKeyExchangeStatus.Rejected);
         }
 
-        _tokens.Set(keyId, new CachedApiKeyToken(hash, accessToken, until));
+        _tokens.Set(keyId, new CachedApiKeyToken(keyHash, accessToken, until));
         return new ApiKeyExchange(ApiKeyExchangeStatus.Exchanged, accessToken);
     }
 
@@ -132,8 +155,8 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
         return new ApiKeyExchange(ApiKeyExchangeStatus.Rejected);
     }
 
-    /// <summary>A key must not outlive the account it acts for. Null when the identity provider cannot say.</summary>
-    private async Task<bool?> IsUsableUserAsync(
+    /// <summary>A key must not outlive the account it acts for.</summary>
+    private static async Task<bool> IsUsableUserAsync(
         string userId, IServiceProvider requestServices, CancellationToken cancellationToken)
     {
         if (!ApplicationUserId.TryParse(userId, out var id))
@@ -141,17 +164,8 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
             return false;
         }
 
-        try
-        {
-            var user = await requestServices.GetRequiredService<IKeycloakAdminClient>().GetUserAsync(id, cancellationToken);
-            return !user.IsFailure && user.Value!.Enabled;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
-                                       or BrokenCircuitException or TimeoutRejectedException)
-        {
-            LogUserCheckFailed(_logger, ex);
-            return null;
-        }
+        var user = await requestServices.GetRequiredService<IKeycloakAdminClient>().GetUserAsync(id, cancellationToken);
+        return user.Match(onSuccess: account => account.Enabled, onFailure: _ => false);
     }
 
     private static DateTimeOffset Earliest(DateTimeOffset first, DateTimeOffset second) => first < second ? first : second;
@@ -159,6 +173,10 @@ public sealed partial class ApiKeyTokenExchanger : IDisposable
     [LoggerMessage(Level = LogLevel.Warning, Message = "Rejected an API key from {ClientAddress}.")]
     private static partial void LogRejected(ILogger logger, string clientAddress);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Could not check the user an API key acts for.")]
-    private static partial void LogUserCheckFailed(ILogger logger, Exception exception);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Keycloak did not answer while an API key was checked.")]
+    private static partial void LogKeycloakDidNotAnswer(ILogger logger, Exception exception);
+
+    [LoggerMessage(Level = LogLevel.Error,
+        Message = "Keycloak refused a call this API made to check an API key; the realm or a setting is wrong, not the key.")]
+    private static partial void LogKeycloakRefused(ILogger logger, Exception exception);
 }

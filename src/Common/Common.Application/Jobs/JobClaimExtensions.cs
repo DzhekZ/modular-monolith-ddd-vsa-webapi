@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Common.Application.Persistence;
 using Common.Domain.StronglyTypedIds;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Query;
@@ -20,7 +21,7 @@ public static class JobClaimExtensions
         where TId : IStronglyTypedId
     {
         var claimed = await jobs
-            .TagWith(nameof(TryClaimAsync))
+            .TagWithCallSite()
             .Where(HasId<TJob, TId>(id))
             .Where(j => j.Status == JobStatus.Queued)
             .ExecuteUpdateAsync(s => s
@@ -29,6 +30,27 @@ public static class JobClaimExtensions
                 cancellationToken);
 
         return claimed == 1;
+    }
+
+    /// <summary>
+    ///     <see cref="TryClaimAsync{TJob,TId}" /> in one transaction with the inbox row of the message that asks for the job,
+    ///     for a consumer that hands the job on with a message of its own. A redelivery of the first message then finds its
+    ///     own row and rolls its claim back, so it cannot take the job from the message that continues it.
+    /// </summary>
+    public static async Task<bool> TryClaimWithMessageAsync<TJob, TId>(
+        this IDbContext dbContext, TId id, DateTimeOffset now, CancellationToken cancellationToken)
+        where TJob : JobRow<TId>
+        where TId : IStronglyTypedId
+    {
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken);
+        if (!await dbContext.Set<TJob>().TryClaimAsync(id, now, cancellationToken))
+        {
+            return false;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>
@@ -41,7 +63,7 @@ public static class JobClaimExtensions
         where TId : IStronglyTypedId
     {
         var requeued = await jobs
-            .TagWith(nameof(RequeueAsync))
+            .TagWithCallSite()
             .Where(HasId<TJob, TId>(id))
             .Where(j => j.Status == JobStatus.Running)
             .ExecuteUpdateAsync(s => s
@@ -64,7 +86,7 @@ public static class JobClaimExtensions
         where TId : IStronglyTypedId
     {
         var requeued = await jobs
-            .TagWith(nameof(RequeueAsync))
+            .TagWithCallSite()
             .Where(HasId<TJob, TId>(id))
             .Where(j => j.Status == JobStatus.Running && j.StartedOn < startedBefore)
             .ExecuteUpdateAsync(setters =>
@@ -87,7 +109,7 @@ public static class JobClaimExtensions
         where TId : IStronglyTypedId
     {
         return jobs
-            .TagWith(nameof(MarkStaleFailedAsync))
+            .TagWithCallSite()
             .Where(j => j.Status == JobStatus.Running && j.StartedOn < olderThan)
             .ExecuteUpdateAsync(s => s
                     .SetProperty(j => j.Status, JobStatus.Failed)

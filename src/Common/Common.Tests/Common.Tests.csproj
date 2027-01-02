@@ -15,9 +15,9 @@
     <PackageReference Include="NSubstitute"/>
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp"/>
     <PackageReference Include="Testcontainers.PostgreSql"/>
+    <PackageReference Include="Testcontainers.Keycloak"/>
     <PackageReference Include="Testcontainers.LocalStack"/>
     <PackageReference Include="Testcontainers.Redis"/>
-    <PackageReference Include="Respawn"/>
     <PackageReference Include="xunit.v3"/>
     <PackageReference Include="NetArchTest.Rules" />
     <PackageReference Include="xunit.runner.visualstudio">

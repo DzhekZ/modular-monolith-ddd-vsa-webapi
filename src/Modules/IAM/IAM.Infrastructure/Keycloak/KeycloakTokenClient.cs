@@ -1,6 +1,5 @@
 using System.Net;
 using System.Net.Http.Json;
-using System.Text.Json;
 using Common.Application.Auth;
 using Common.Application.Options;
 using Common.Domain.ResultMonad;
@@ -15,8 +14,6 @@ using MassTransit;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.JsonWebTokens;
-using Polly.CircuitBreaker;
-using Polly.Timeout;
 
 namespace IAM.Infrastructure.Keycloak;
 
@@ -143,14 +140,12 @@ internal sealed partial class KeycloakTokenClient(
                 }
 
                 LogUnexpectedTokenResponse(logger, (int)response.StatusCode, error?.Error, error?.ErrorDescription);
-                return IdentityErrors.IdentityProviderUnavailable;
             }
 
-            LogUnexpectedTokenResponse(logger, (int)response.StatusCode, null, null);
-            return IdentityErrors.IdentityProviderUnavailable;
+            throw new HttpRequestException(
+                $"Keycloak answered the token request with status {(int)response.StatusCode}.", inner: null, response.StatusCode);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
-                                       or BrokenCircuitException or TimeoutRejectedException)
+        catch (Exception ex) when (KeycloakFailure.IsOutage(ex, cancellationToken))
         {
             LogTokenEndpointUnreachable(logger, ex);
             return IdentityErrors.IdentityProviderUnavailable;
@@ -183,21 +178,19 @@ internal sealed partial class KeycloakTokenClient(
 
                     if (IsRefreshTokenReuse(form, error?.ErrorDescription))
                     {
-                        await RevokeReplayedSessionAsync(form[RefreshTokenGrant], cancellationToken);
+                        await RevokeReplayedSessionAsync(form[RefreshTokenGrant]);
                     }
 
                     return errorOnInvalidGrant;
                 }
 
                 LogUnexpectedTokenResponse(logger, (int)response.StatusCode, error?.Error, error?.ErrorDescription);
-                return IdentityErrors.IdentityProviderUnavailable;
             }
 
-            LogUnexpectedTokenResponse(logger, (int)response.StatusCode, null, null);
-            return IdentityErrors.IdentityProviderUnavailable;
+            throw new HttpRequestException(
+                $"Keycloak answered the token request with status {(int)response.StatusCode}.", inner: null, response.StatusCode);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException
-                                       or BrokenCircuitException or TimeoutRejectedException)
+        catch (Exception ex) when (KeycloakFailure.IsOutage(ex, cancellationToken))
         {
             // Transport failures, timeouts and open circuits all mean the same thing to the caller: try again later.
             LogTokenEndpointUnreachable(logger, ex);
@@ -241,9 +234,10 @@ internal sealed partial class KeycloakTokenClient(
     /// <summary>
     ///     Keycloak only detaches the client session on reuse, which leaves the thief's already-rotated token
     ///     alive until the SSO session idles out. Revoking the whole user session closes that window. Best
-    ///     effort: the caller gets the same 401 either way, and the session still expires on its own.
+    ///     effort: the caller gets the same 401 either way. That caller may be the thief, so leaving early stops
+    ///     neither the revocation nor the warning to the user.
     /// </summary>
-    private async Task RevokeReplayedSessionAsync(string refreshToken, CancellationToken cancellationToken)
+    private async Task RevokeReplayedSessionAsync(string refreshToken)
     {
         var jwt = new JsonWebToken(refreshToken);
         var sessionId = jwt.TryGetClaim(JwtClaimNames.SessionId, out var sidClaim) ? sidClaim.Value : null;
@@ -256,16 +250,8 @@ internal sealed partial class KeycloakTokenClient(
             return;
         }
 
-        try
-        {
-            await adminClient.DeleteSessionAsync(sessionId, cancellationToken);
-            IamTelemetry.RecordSessionRevoked(SessionRevokedReasons.TokenReuseDetected);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException
-                                       or BrokenCircuitException or TimeoutRejectedException)
-        {
-            LogReplayedSessionRevocationFailed(logger, sessionId, ex);
-        }
+        await SessionRevocation.TryRevokeAsync(
+            adminClient, sessionId, SessionRevokedReasons.TokenReuseDetected, logger);
 
         if (!ApplicationUserId.TryParse(jwt.Subject, out var userId))
         {
@@ -277,9 +263,9 @@ internal sealed partial class KeycloakTokenClient(
         // job catches it.
         try
         {
-            await deviceClient.SendAsync(new DeactivateDeviceSessionsRequest(userId, [sessionId]), cancellationToken);
+            await deviceClient.SendAsync(new DeactivateDeviceSessionsRequest(userId, [sessionId]), CancellationToken.None);
             await securityAlertClient.SendAsync(
-                new SendSecurityAlertRequest(userId, SecurityAlertType.SessionRevokedTokenReuse), cancellationToken);
+                new SendSecurityAlertRequest(userId, SecurityAlertType.SessionRevokedTokenReuse), CancellationToken.None);
         }
         catch (MassTransitException ex)
         {
@@ -319,10 +305,6 @@ internal sealed partial class KeycloakTokenClient(
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Refresh token reuse detected for user {UserId} session {SessionId}: possible token theft. Revoking the session.")]
     private static partial void LogRefreshTokenReuseDetected(ILogger logger, string? userId, string? sessionId);
-
-    [LoggerMessage(Level = LogLevel.Warning,
-        Message = "Could not revoke Keycloak session {SessionId} after refresh token reuse; it will expire on its own.")]
-    private static partial void LogReplayedSessionRevocationFailed(ILogger logger, string sessionId, Exception ex);
 
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "Could not deactivate the device registration or notify user {UserId} of the revoked session {SessionId}.")]

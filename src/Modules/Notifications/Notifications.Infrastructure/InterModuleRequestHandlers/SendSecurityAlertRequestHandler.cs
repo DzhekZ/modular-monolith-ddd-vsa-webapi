@@ -1,6 +1,4 @@
-using System.Globalization;
 using Common.Application.Options;
-using Common.Infrastructure.Persistence.Extensions;
 using Common.InterModuleRequests.Contracts;
 using Common.InterModuleRequests.Notifications;
 using Microsoft.EntityFrameworkCore;
@@ -29,7 +27,7 @@ public class SendSecurityAlertRequestHandler(
 
         var pushTokens = await dbContext.DeviceRegistrations
             .AsNoTracking()
-            .TagWith(nameof(SendSecurityAlertRequestHandler), request.UserId)
+            .TagWithCallSite()
             .Where(r => r.UserId == request.UserId && r.IsActive && r.PushToken != null)
 #pragma warning disable S8969 // EF translates this to SQL; the null-forgiving operator is not redundant here,
                               // the preceding Where clause runs in a separate expression tree the compiler cannot see through.
@@ -42,7 +40,7 @@ public class SendSecurityAlertRequestHandler(
             var templates = pushOptionsProvider.Value.Templates.SecurityAlert;
             // The application's configured default, not RequestLocalizationOptions: nothing configures that
             // DI-registered instance, so its default culture is the process culture (invariant in a container).
-            var language = new CultureInfo(localizationOptionsProvider.Value.DefaultCulture).TwoLetterISOLanguageName;
+            var language = DefaultCultureTemplate.LanguageOf(localizationOptionsProvider.Value.DefaultCulture);
             if (!templates.TryGetValue(language, out var template))
             {
                 template = templates.Values.First();

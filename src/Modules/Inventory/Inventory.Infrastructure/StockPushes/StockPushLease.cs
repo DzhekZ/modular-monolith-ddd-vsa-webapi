@@ -1,4 +1,3 @@
-using Common.Infrastructure.Persistence.Extensions;
 using Inventory.Application.Persistence;
 using Inventory.Domain.WarehouseConnections;
 using Microsoft.EntityFrameworkCore;
@@ -19,7 +18,7 @@ internal static class StockPushLease
         var key = KeyOf(connectionId);
         return await dbContext.Database
             .SqlQuery<bool>($"""SELECT pg_try_advisory_lock(hashtextextended({key}, 0)) AS "Value" """)
-            .TagWith(nameof(TryAcquireAsync), connectionId.Value)
+            .TagWithCallSite()
             .SingleAsync(cancellationToken);
     }
 
@@ -27,7 +26,12 @@ internal static class StockPushLease
     public static async Task ReleaseAsync(IInventoryDbContext dbContext, WarehouseConnectionId connectionId)
     {
         var key = KeyOf(connectionId);
-        await dbContext.Database.ExecuteSqlAsync($"SELECT pg_advisory_unlock(hashtextextended({key}, 0))", CancellationToken.None);
+        await dbContext.Database.ExecuteSqlAsync(
+            $"""
+             -- StockPushLease.ReleaseAsync
+             SELECT pg_advisory_unlock(hashtextextended({key}, 0))
+             """,
+            CancellationToken.None);
     }
 
     /// <summary>Hashed to the lock's number in SQL; a key space of its own, so it cannot collide with another feature's lock.</summary>

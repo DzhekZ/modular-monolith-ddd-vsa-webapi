@@ -42,7 +42,8 @@ public sealed partial class ProductImportJobRunner(
 {
     public async Task RunAsync(ProductImportJobId jobId, CancellationToken cancellationToken)
     {
-        if (!await dbContext.ImportJobs.TryClaimAsync(jobId, timeProvider.GetUtcNow(), cancellationToken))
+        if (!await dbContext.TryClaimWithMessageAsync<ProductImportJob, ProductImportJobId>(
+                jobId, timeProvider.GetUtcNow(), cancellationToken))
         {
             LogNotClaimable(logger, jobId.Value);
             return;
@@ -52,7 +53,7 @@ public sealed partial class ProductImportJobRunner(
         {
             var job = await dbContext.ImportJobs
                 .AsNoTracking()
-                .TagWith(nameof(RunAsync), jobId)
+                .TagWithCallSite()
                 .Where(j => j.Id == jobId)
                 .SingleAsync(cancellationToken);
 
@@ -63,8 +64,8 @@ public sealed partial class ProductImportJobRunner(
         }
         catch (OperationCanceledException)
         {
-            // Shutdown mid-file. The consumer's inbox row may already be committed with the first batch, so a redelivery of
-            // this message can be dropped as a duplicate: the job is handed back with a message of its own instead.
+            // Shutdown mid-file. The consumer's inbox row is committed with the claim, so a redelivery of this message is
+            // dropped as a duplicate: the job is handed back with a message of its own instead.
             dbContext.ChangeTracker.Clear();
             await ContinueAsync(jobId);
             throw;
@@ -124,7 +125,7 @@ public sealed partial class ProductImportJobRunner(
         if (job.TotalRows == 0)
         {
             await dbContext.ImportJobs
-                .TagWith(nameof(ProcessSliceAsync), job.Id)
+                .TagWithCallSite()
                 .Where(j => j.Id == job.Id)
                 .ExecuteUpdateAsync(s => s.SetProperty(j => j.TotalRows, slice.TotalRows), cancellationToken);
         }
@@ -181,22 +182,14 @@ public sealed partial class ProductImportJobRunner(
         ProductImportJob job, SheetRow[] batch, List<ProductImportRowError> storedErrors, CancellationToken cancellationToken)
     {
         var parsed = batch.Select(row => (row.RowNumber, Parsed: RowParser.Parse(row))).ToList();
-        var names = parsed
-            .Where(p => !p.Parsed.IsFailure)
-            .Select(p => p.Parsed.Value!.Name)
-            .Distinct()
-            .ToList();
-
-        var skus = parsed
-            .Where(p => !p.Parsed.IsFailure && p.Parsed.Value!.Sku is not null)
-            .Select(p => p.Parsed.Value!.Sku!)
-            .Distinct()
-            .ToList();
+        var readable = parsed.SelectMany(p => p.Parsed.Match<ProductRow, ProductRow[]>(row => [row], _ => [])).ToList();
+        var names = readable.Select(row => row.Name).Distinct().ToList();
+        var skus = readable.Select(row => row.Sku).OfType<string>().Distinct().ToList();
 
         // One bounded IN per batch, by name and by SKU. Names are not unique in the table, so every product of a name is
         // loaded and a row that matches several is rejected; a SKU is unique per store, so it names at most one product.
         var loaded = await dbContext.Products
-            .TagWith(nameof(ImportBatchAsync), job.StoreId)
+            .TagWithCallSite()
             .Where(p => p.StoreId == job.StoreId && (names.Contains(p.Name) || (p.Sku != null && skus.Contains(p.Sku))))
             .OrderBy(p => p.Id)
             .ToListAsync(cancellationToken);
@@ -209,7 +202,7 @@ public sealed partial class ProductImportJobRunner(
             .ToDictionary(p => p.Sku!, StringComparer.Ordinal);
 
         return await dbContext.Stores
-            .TagWith(nameof(ImportBatchAsync), job.StoreId)
+            .TagWithCallSite()
             .Where(s => s.Id == job.StoreId)
             .SingleAsResultAsync(nameof(Store), cancellationToken)
             .MapAsync(store => parsed
@@ -319,7 +312,7 @@ public sealed partial class ProductImportJobRunner(
             .ToList();
 
         return dbContext.ImportJobs
-            .TagWith(nameof(RecordBatchAsync), jobId)
+            .TagWithCallSite()
             .Where(j => j.Id == jobId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.LastProcessedRow, lastRow)
@@ -351,7 +344,7 @@ public sealed partial class ProductImportJobRunner(
     {
         var now = timeProvider.GetUtcNow();
         await dbContext.ImportJobs
-            .TagWith(nameof(FinishAsync), jobId)
+            .TagWithCallSite()
             .Where(j => j.Id == jobId)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(j => j.Status, status)
@@ -369,7 +362,7 @@ public sealed partial class ProductImportJobRunner(
         {
             var objectKey = await dbContext.ImportJobs
                 .AsNoTracking()
-                .TagWith(nameof(DeleteUploadAsync), jobId)
+                .TagWithCallSite()
                 .Where(j => j.Id == jobId)
                 .Select(j => j.ObjectKey)
                 .SingleAsync(CancellationToken.None);
@@ -377,7 +370,7 @@ public sealed partial class ProductImportJobRunner(
             await objectStore.DeleteAsync(objectKey, CancellationToken.None);
 
             await dbContext.ImportJobs
-                .TagWith(nameof(DeleteUploadAsync), jobId)
+                .TagWithCallSite()
                 .Where(j => j.Id == jobId)
                 .ExecuteUpdateAsync(s => s.SetProperty(j => j.ObjectKey, string.Empty), CancellationToken.None);
         }

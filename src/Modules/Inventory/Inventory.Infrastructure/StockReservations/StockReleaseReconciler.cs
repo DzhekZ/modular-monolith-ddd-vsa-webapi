@@ -47,7 +47,7 @@ public sealed class StockReleaseReconciler(
     public Task<Result<ReleaseReconcileOutcome>> ReconcileAsync(StockReservationId id, CancellationToken cancellationToken)
     {
         return dbContext.StockReservations
-            .TagWith(nameof(ReconcileAsync), id)
+            .TagWithCallSite()
             .Where(r => r.Id == id)
             .SingleAsResultAsync(nameof(StockReservation), cancellationToken)
             .BindAsync(reservation => ReconcileAsync(reservation, cancellationToken))
@@ -82,17 +82,9 @@ public sealed class StockReleaseReconciler(
         try
         {
             var answer = await gateway.ReconcileReleaseAsync(reservationId, cancellationToken);
-            if (!answer.IsFailure)
-            {
-                return true;
-            }
-
-            if (answer.Error!.Key == nameof(Error.NotFound))
-            {
-                return false;
-            }
-
-            return answer.Error;
+            return answer.Match(
+                onSuccess: _ => Result<bool>.Success(true),
+                onFailure: error => error.Key == nameof(Error.NotFound) ? Result<bool>.Success(false) : error);
         }
         catch (WarehouseOutcomeUnknownException)
         {
@@ -116,7 +108,7 @@ public sealed class StockReleaseReconciler(
         return dbContext
             .ActiveConnectionOfProduct(productId)
             .AsNoTracking()
-            .TagWith(nameof(ResolveGatewayAsync), productId)
+            .TagWithCallSite()
             .SingleAsResultAsync(nameof(WarehouseConnection), cancellationToken)
             .BindAsync(connection => Task.FromResult(gatewayFactory.Create(connection)));
     }

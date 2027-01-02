@@ -19,6 +19,13 @@ public sealed partial class SourceRuleTests
         "src/Common/Common.Application/Extensions/StringLocalizerExtensions.cs"
     };
 
+    // Module files that may ask a result whether it failed. Extended the same way.
+    private static readonly HashSet<string> _branchingFiles = new(StringComparer.Ordinal)
+    {
+        // Saves an attempt marker before the call to the warehouse and the outcome after it.
+        "src/Modules/Inventory/Inventory.Endpoints/StockReservations/v1/Release/Endpoint.cs"
+    };
+
     [Fact]
     public void TheScan_ReadsTheProductionSources()
     {
@@ -41,6 +48,15 @@ public sealed partial class SourceRuleTests
     public void Texts_AreReadThroughTheResxLocalizer()
     {
         var offenders = SolutionSources.FilesNaming("IStringLocalizer").Where(name => !_localizerFiles.Contains(name));
+
+        Assert.Empty(offenders);
+    }
+
+    [Fact]
+    public void Modules_ChainResultsInsteadOfBranchingOnThem()
+    {
+        var offenders = SolutionSources.FilesNaming("IsFailure")
+            .Where(name => name.StartsWith("src/Modules/", StringComparison.Ordinal) && !_branchingFiles.Contains(name));
 
         Assert.Empty(offenders);
     }
@@ -104,6 +120,34 @@ public sealed partial class SourceRuleTests
     public void ServiceProvider_IsNeverBuiltDuringRegistration()
     {
         Assert.Empty(SolutionSources.FilesNaming("BuildServiceProvider"));
+    }
+
+    // EF Core compiles a query again for every new text of its tag, so an id in the tag costs a compilation per id. The
+    // call site is a constant, and it tells the callers apart that all have a HandleAsync.
+    [Fact]
+    public void Queries_AreTaggedWithTheirCallSiteOnly()
+    {
+        Assert.Empty(SolutionSources.FilesNaming("TagWith"));
+    }
+
+    // The database shows a running statement by its text only, and one of ExecuteSql takes no tag: it starts with a
+    // comment that names its method.
+    [Fact]
+    public void RawStatements_NameTheMethodThatSendsThem()
+    {
+        var senders = SolutionSources.Production
+            .SelectMany(file => file.Root.DescendantNodes().OfType<IdentifierNameSyntax>())
+            .Where(name => name.Identifier.ValueText.StartsWith("ExecuteSql", StringComparison.Ordinal))
+            .Select(name => name.FirstAncestorOrSelf<MethodDeclarationSyntax>()!)
+            .Select(method => (
+                Name: $"{method.FirstAncestorOrSelf<TypeDeclarationSyntax>()!.Identifier.ValueText}.{method.Identifier.ValueText}",
+                Text: method.ToString()))
+            .ToList();
+
+        Assert.NotEmpty(senders);
+        Assert.Empty(senders
+            .Where(sender => !sender.Text.Contains($"-- {sender.Name}\n", StringComparison.Ordinal))
+            .Select(sender => sender.Name));
     }
 
     [Fact]

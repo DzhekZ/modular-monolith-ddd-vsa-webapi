@@ -5,10 +5,9 @@ using Common.Infrastructure.Resiliency;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
-using Notifications.Infrastructure.Otp;
+using Notifications.Application.Quotas;
 using Notifications.Application.Sms;
 using Notifications.Infrastructure.Sms.NetGsm;
-using ZiggyCreatures.Caching.Fusion;
 
 namespace Notifications.Infrastructure.Sms;
 
@@ -20,7 +19,9 @@ internal static class Setup
     {
         var smsOptions = configuration.GetSection(nameof(SmsOptions)).Get<SmsOptions>()
             ?? throw new InvalidOperationException($"Configuration for {nameof(SmsOptions)} is null.");
-        configuration.RequireOtpTemplateForDefaultCulture(() => smsOptions.Templates.Otp.Keys, nameof(SmsOptions));
+        configuration.RequireTemplateForDefaultCulture(() => smsOptions.Templates.Otp.Keys, $"{nameof(SmsOptions)}:Templates:Otp");
+        configuration.RequireTemplateForDefaultCulture(
+            () => smsOptions.Templates.CriticalAlert.Keys, $"{nameof(SmsOptions)}:Templates:CriticalAlert");
 
         return smsOptions.Provider switch
         {
@@ -50,13 +51,15 @@ internal static class Setup
             {
                 resilience.AttemptTimeout.Timeout = TimeSpan.FromSeconds(smsOptions.AttemptTimeoutSeconds);
                 resilience.TotalRequestTimeout.Timeout = TimeSpan.FromSeconds(smsOptions.TotalRequestTimeoutSeconds);
-                resilience.Retry.SetAttempts(smsOptions.MaxRetryAttempts!.Value);
+                // A provider that failed or did not answer may have taken the message, and the same message twice is worse than
+                // none: whoever asked for it can ask again. A rule and not a setting, so no deployment can undo it.
+                resilience.Retry.SetAttempts(0);
             });
 
         // Transient, not singleton: see Email/Setup.cs for the HttpClientFactory handler-rotation reason.
         return services.AddTransient<ISmsGateway>(sp => new ThrottledSmsGateway(
             sp.GetRequiredService<NetGsmSmsGateway>(),
-            sp.GetRequiredService<IFusionCache>(),
+            sp.GetRequiredService<ISendQuota>(),
             sp.GetRequiredService<IOptions<SmsOptions>>()));
     }
 }
