@@ -15,12 +15,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Aspire.Hosting.AppHost"/>
-    <PackageReference Include="Aspire.Hosting.Dotnet"/>
-    <PackageReference Include="Aspire.Hosting.Keycloak"/>
-    <PackageReference Include="Aspire.Hosting.PostgreSQL"/>
-    <PackageReference Include="Aspire.Hosting.RabbitMQ"/>
-    <PackageReference Include="Aspire.Hosting.Redis"/>
+    <PackageReference Include="Aspire.Hosting.AppHost" />
+    <PackageReference Include="Aspire.Hosting.Dotnet" />
+    <PackageReference Include="Aspire.Hosting.Keycloak" />
+    <PackageReference Include="Aspire.Hosting.PostgreSQL" />
+    <PackageReference Include="Aspire.Hosting.RabbitMQ" />
+    <PackageReference Include="Aspire.Hosting.Redis" />
   </ItemGroup>
 
   <!--
@@ -28,7 +28,7 @@
     src/Host/Host first, so the `dotnet ef database update` steps, which run with no-build, find its output.
   -->
   <ItemGroup>
-    <ProjectReference Include="..\Host\Host.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false"/>
+    <ProjectReference Include="..\Host\Host.csproj" ReferenceOutputAssembly="false" IsAspireProjectResource="false" />
   </ItemGroup>
 
   <ItemGroup>
